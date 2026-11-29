@@ -1,7 +1,7 @@
 // Worker for room visibility: { grid, tiles: [[room, x, y, eyes(Float64Array)]…] }
 // posts { type: 'tiles', items: [[room, x, y, [ids seen], cells seen, room cells seen, longest sight (cells)]…] }
 // in batches, then { type: 'done' }
-import { seenFrom } from './roomvis.js?v=7';
+import { seenFrom } from './roomvis.js?v=8';
 
 self.onmessage = (ev) => {
   const { grid, tiles } = ev.data;

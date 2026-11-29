@@ -63,33 +63,65 @@ function cone(grid, px, py, q, seen, mark, stats) {
       return;
     }
     const near = v - V, far = near + 1;
-    let blocks = null, lastU = -Infinity;
-    // only the cells under the open slopes
+    let blocks = null;
+    // the cells under the open slopes in this row
+    let n = 0, lastU = -Infinity;
     for (let i = 0; i < open.length; i += 2) {
       const sa = open[i], sb = open[i + 1];
       let uLo = Math.floor(U + Math.min(sa * near, sa * far)), uHi = Math.floor(U + Math.max(sb * near, sb * far));
       if (uLo <= lastU) uLo = lastU + 1;
-      for (let u = uLo; u <= uHi; u++) {
-        const a = u - U, b = a + 1;
-        let s0 = Math.min(a / near, a / far), s1 = Math.max(b / near, b / far);
-        if (s1 <= -1 || s0 >= 1) continue;
-        if (s0 < -1) s0 = -1;
-        if (s1 > 1) s1 = 1;
-        let vis = false;
-        for (let k = i; k < open.length; k += 2) { if (open[k] >= s1 - 1e-9) break; if (open[k + 1] > s0 + 1e-9) { vis = true; break; } }
-        if (!vis) continue;
-        if (u < 0 || u >= uMax) { seen.add(0); seen.add(-2); continue; }
-        const c = cell(u, v);
-        // a wall stops the ray, but the part of it that's hit is seen (and so is the room it belongs to)
-        seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]);
-        if (grid.space && grid.space[c]) seen.add(-2);        // space seen (for "Space" in the lists)
-        if (mark) mark(c, px, py);
-        if (block[c]) (blocks || (blocks = [])).push(s0, s1);
-      }
+      if (n + (uHi - uLo + 1) > BUF.us.length) grow(n + (uHi - uLo + 1));
+      for (let u = uLo; u <= uHi; u++) BUF.us[n++] = u;
       if (uHi > lastU) lastU = uHi;
+    }
+    if (!n) break;
+    const us = BUF.us, isB = BUF.isB, cidx = BUF.cidx, leftB = BUF.leftB, rightB = BUF.rightB;
+    // inside one row a ray runs sideways too: going right (slope ≥ 0) it enters the row at U + s·near and
+    // reaches a cell only if no wall lies between; going left likewise. So each cell gets the nearest wall
+    // on each side within the row, and the slopes that would have to pass it are left out.
+    for (let t = 0; t < n; t++) {
+      const u = us[t];
+      if (u < 0 || u >= uMax) { cidx[t] = -1; isB[t] = 0; continue; }
+      cidx[t] = cell(u, v); isB[t] = block[cidx[t]];
+    }
+    let lb = -Infinity;
+    for (let t = 0; t < n; t++) { if (t > 0 && us[t - 1] !== us[t] - 1) lb = -Infinity; leftB[t] = lb; if (isB[t]) lb = us[t]; }
+    let rb = Infinity;
+    for (let t = n - 1; t >= 0; t--) { if (t < n - 1 && us[t + 1] !== us[t] + 1) rb = Infinity; rightB[t] = rb; if (isB[t]) rb = us[t]; }
+    for (let t = 0; t < n; t++) {
+      const u = us[t], a = u - U, b = a + 1;
+      let s0 = Math.min(a / near, a / far), s1 = Math.max(b / near, b / far);
+      if (s1 <= -1 || s0 >= 1) continue;
+      if (s0 < -1) s0 = -1;
+      if (s1 > 1) s1 = 1;
+      // slopes that reach this cell without crossing a wall in this row
+      const limL = leftB[t] === -Infinity ? -Infinity : (leftB[t] + 1 - U) / near;   // going right: s ≥ limL
+      const limR = rightB[t] === Infinity ? Infinity : (rightB[t] - U) / near;       // going left: s < limR
+      const A0lo = -1, A0hi = Math.min(0, limR), A1lo = Math.max(0, limL), A1hi = 1;
+      let vis = false;
+      for (let k = 0; k < open.length && !vis; k += 2) {
+        const lo = Math.max(open[k], s0), hi = Math.min(open[k + 1], s1);
+        if (hi - lo <= 1e-9) continue;
+        if (Math.min(hi, A0hi) - Math.max(lo, A0lo) > 1e-9 || Math.min(hi, A1hi) - Math.max(lo, A1lo) > 1e-9) vis = true;
+      }
+      if (!vis) continue;
+      if (cidx[t] < 0) { seen.add(0); seen.add(-2); continue; }
+      const c = cidx[t];
+      // a wall stops the ray, but the part of it that's hit is seen (and so is the room it belongs to)
+      seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]);
+      if (grid.space && grid.space[c]) seen.add(-2);        // space seen (for "Space" in the lists)
+      if (mark) mark(c, px, py);
+      if (block[c]) (blocks || (blocks = [])).push(s0, s1);
     }
     if (blocks) open = subtract(open, blocks);
   }
+}
+
+// row buffers, reused (one set per worker / page)
+const BUF = { us: new Int32Array(1024), isB: new Uint8Array(1024), cidx: new Int32Array(1024), leftB: new Float64Array(1024), rightB: new Float64Array(1024) };
+function grow(n) {
+  const m = Math.max(n, BUF.us.length * 2);
+  const old = BUF.us; BUF.us = new Int32Array(m); BUF.us.set(old); BUF.isB = new Uint8Array(m); BUF.cidx = new Int32Array(m); BUF.leftB = new Float64Array(m); BUF.rightB = new Float64Array(m);
 }
 
 function subtract(open, blocks) {
