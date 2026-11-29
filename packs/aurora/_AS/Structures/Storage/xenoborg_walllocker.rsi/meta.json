@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "license": "CC-BY-SA-3.0",
+  "copyright": "Sprite by FancyPlanks",
+  "size": {
+    "x": 32,
+    "y": 32
+  },
+  "states": [
+    {
+      "name": "xenoborg"
+    },
+    {
+      "name": "xenoborg_door"
+    },
+    {
+      "name": "xenoborg_open"
+    },
+    {
+      "name": "xenoborg_icon"
+    },
+    {
+      "name": "locked"
+    },
+    {
+      "name": "unlocked"
+    },
+    {
+      "name": "welded"
+    }
+  ]
+}

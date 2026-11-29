@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "license": "CC-BY-SA-3.0",
+    "copyright": "Taken from tgstation at commit https://github.com/tgstation/tgstation/commit/b14f3827e5a7db2587b82b1a0314cd6daa2cac0d; edited by TrixxedHeart from the Christmas tree sprite for an unshaded overlay.",
+    "size": {
+        "x": 64,
+        "y": 96
+    },
+    "states": [
+        {
+            "name": "treechristmas01-unshaded"
+        }
+    ]
+}

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "license": "CC-BY-SA-3.0",
+  "copyright": "Mhhmonday For Aurora's Song",
+  "size": {
+    "x": 32,
+    "y": 32
+  },
+  "states": [
+    {
+      "name": "border"
+    },
+    {
+      "name": "holowater",
+      "delays": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    }
+  ]
+}
