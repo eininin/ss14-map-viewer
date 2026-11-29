@@ -1280,12 +1280,19 @@ export function createLevels(env) {
     if (!v || !v.rooms.size) return { v: null, stale: false };
     return { v, stale: v.sig !== visSig(uid) };
   }
-  function bakeRooms(uid, ids) {
+  // only: when set, the lists only ever name these rooms (and Outside); the others aren't mentioned
+  function bakeRooms(uid, ids, only = null) {
     if (bake) { env.toast('Already baking; wait or cancel it', true); return; }
     if (!env.getScene()) return;
     const R = roomsOf(uid), sig = visSig(uid);
     let v = vis.get(uid);
     if (!v || v.sig !== sig) { v = { sig, rooms: new Map(), tiles: new Map() }; vis.set(uid, v); }
+    if (only) {
+      // nothing about the rooms that aren't chosen: their lists and their tiles' lists go
+      for (const id of [...v.rooms.keys()]) if (!only.has(id)) v.rooms.delete(id);
+      const keepT = new Set(); for (const id of only) { const r = R.byId.get(id); if (r) for (const k of r.tiles) keepT.add(k); }
+      for (const k of [...v.tiles.keys()]) if (!keepT.has(k)) v.tiles.delete(k);
+    }
     const { grid, x0, y0 } = visGrid(uid);
     const jobs = ids.map(id => roomJob(uid, R, R.byId.get(id), x0, y0)).filter(j => j.tiles.length);
     if (!jobs.length) { env.toast('Nothing to bake: those rooms have no tiles to stand on', true); return; }
@@ -1319,11 +1326,11 @@ export function createLevels(env) {
         if (m.type === 'tiles') {
           for (const [room, x, y, ids] of m.items) {
             const rs = v.rooms.get(room);
-            for (const id of ids) if (id !== room) rs.add(id);
+            for (const id of ids) if (id !== room && (!only || id === 0 || only.has(id))) rs.add(id);
             const k = key(x, y);
             if (!v.tiles.has(k)) v.tiles.set(k, new Set());
             const ts = v.tiles.get(k);
-            for (const id of ids) ts.add(id);
+            for (const id of ids) if (!only || id === 0 || only.has(id)) ts.add(id);
           }
           bake.done += m.items.length;
           if (performance.now() - lastPaint > 400) { lastPaint = performance.now(); renderPane(); }
@@ -1333,6 +1340,34 @@ export function createLevels(env) {
       w.postMessage({ grid, tiles: units.filter((u, i) => i % K === wi) });
     });
     renderPane();
+  }
+  // every tile also gets what the 8 tiles around it see (where those have lists), and each room's list
+  // takes in its tiles' lists; done once per click, from the lists as they were
+  function growVis() {
+    let added = 0, grids = 0;
+    for (const uid of vis.keys()) {
+      const st = visState(uid);
+      if (!st.v || st.stale) continue;
+      const v = st.v, before = new Map([...v.tiles].map(([k, set]) => [k, new Set(set)]));
+      for (const [k, set] of v.tiles) {
+        const [x, y] = unkey(k);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nb = before.get(key(x + dx, y + dy));
+          if (nb) for (const id of nb) if (!set.has(id)) { set.add(id); added++; }
+        }
+      }
+      const R = roomsOf(uid);
+      for (const [id, rs] of v.rooms) {
+        const room = R.byId.get(id);
+        if (!room) continue;
+        for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id) rs.add(o); }
+      }
+      grids++;
+    }
+    if (!grids) { env.toast('Bake visibility first (the lists must be current)', true); return; }
+    saveVis(); renderPane(); env.redraw();
+    env.toast(added ? `Added ${added} room${added === 1 ? '' : 's'} to tile lists from the 8 tiles around them` : 'Nothing to add: every tile already lists what its neighbours see');
   }
   function cancelBake() {
     if (!bake) return;
@@ -1966,6 +2001,7 @@ export function createLevels(env) {
   }
   function visHtml(sr) {
     const uids = gridUids().filter(u => roomsOf(u).list.length);
+    const chosenSet = [...exportSel][0] ? [...exportSel][0][1] : null, chosen = chosenSet ? chosenSet.size : 0;
     let baked = 0, total = 0, stale = false;
     for (const u of uids) { total += roomsOf(u).list.length; const st = visState(u); if (st.v) { baked += st.v.rooms.size; stale = stale || st.stale; } }
     let selInfo = '';
@@ -1980,7 +2016,9 @@ export function createLevels(env) {
       ${bake ? `<div class="row gap"><span class="hint">Baking ${bake.rooms} room${bake.rooms === 1 ? '' : 's'}… ${bake.done} of ${bake.total} tiles (${bake.eyes.toLocaleString()} eye points)</span><button class="btn small" id="lvVisCancel">Cancel</button></div>`
         : `<div class="row gap wrap">
         <button class="btn small" id="lvVisOne" ${sr ? '' : 'disabled'}>Bake ${sr ? 'room #' + sr.room.id : 'the selected room'}</button>
-        <button class="btn small" id="lvVisAll" ${total ? '' : 'disabled'}>Bake all ${total} rooms</button></div>`}
+        <button class="btn small" id="lvVisAll" ${total ? '' : 'disabled'}>Bake all ${total} rooms</button>
+        <button class="btn small" id="lvVisChosen" ${chosen ? '' : 'disabled'} title="Bakes only the rooms chosen for export (blue), and their lists name only those rooms (and Outside); rooms that aren't chosen aren't mentioned">Bake the ${chosen || ''} chosen room${chosen === 1 ? '' : 's'} only</button>
+        <button class="btn small" id="lvVisGrow" ${baked && !stale ? '' : 'disabled'} title="Every tile also gets the rooms the 8 tiles around it see (where those have lists); room lists take them in too. Each click grows the lists by one more tile.">Add what the 8 neighbours see</button></div>`}
       ${selInfo}
       <label class="row tglbtn"><input type="checkbox" id="lvVisCheck" ${ui.visCheck ? 'checked' : ''}> Check what each tile sees</label>
       ${ui.visCheck ? `<p class="hint">Point at a tile (click to hold it): rooms not in its list are hidden, and the view from the cursor (or the held tile’s centre) is lit yellow, following the mouse.</p><div id="lvVisList"></div>` : ''}`;
@@ -2136,6 +2174,8 @@ export function createLevels(env) {
     const vck = p.querySelector('#lvVisCheck'); if (vck) vck.onchange = (e) => { ui.visCheck = e.target.checked; ui.visLock = null; renderPane(); env.redraw(); };
     if (ui.visCheck) renderVisList();
     const v1 = p.querySelector('#lvVisOne'); if (v1) v1.onclick = () => { const sr = selRoom(); if (sr) bakeRooms(ui.roomSel.uid, [sr.room.id]); };
+    const vch = p.querySelector('#lvVisChosen'); if (vch) vch.onclick = () => { const [u, set] = [...exportSel][0] || []; if (set && set.size) bakeRooms(u, [...set], new Set(set)); };
+    const vg = p.querySelector('#lvVisGrow'); if (vg) vg.onclick = growVis;
     const va = p.querySelector('#lvVisAll'); if (va) va.onclick = () => { for (const u of gridUids()) { const R = roomsOf(u); if (R.list.length) { bakeRooms(u, R.list.map(r => r.id)); break; } } };
     const vc = p.querySelector('#lvVisCancel'); if (vc) vc.onclick = cancelBake;
     p.querySelectorAll('.lvroom').forEach(b => b.onclick = () => {
