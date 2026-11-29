@@ -480,7 +480,8 @@ export function analyse(d, tiles, bounds = new Map()) {
         if (ceilDiff && !halves[pi]) { roofErr = roofErr || [a.f + a.r, b.f + b.r]; continue; }
         stubPair(a, b, sa, sb, half);
         tooBig(a, b, mx, my);
-        if (a.f !== b.f && !isWallK(key(x, y)) && !isWallK(key(bx, by))) drop = drop || [a.f, b.f];
+        const noDrop = (kk) => isWallK(kk) || bounds.get(kk) === 'window';
+        if (a.f !== b.f && !noDrop(key(x, y)) && !noDrop(key(bx, by))) drop = drop || [a.f, b.f];
       }
       if (drop) warn('check', mx, my, `Drop: floors ${fmt(drop[0])} and ${fmt(drop[1])} meet at an edge cut (not at a wall)`, 'drop:' + ek);
       if (floorErr) { errEdges.add(ek); warn('error', mx, my, `Floor ${fmt(floorErr[0])} and ${fmt(floorErr[1])} touch with no cut between them`); }
@@ -670,7 +671,7 @@ export function createLevels(env) {
   const doc = new LevelsDoc();
   const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, visGrow: false, showMarked: false, tileView: 'on', spaceBlack: false,
     // what the overlay draws, each on its own
-    lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
+    lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, good: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
   let analysis = new Map();
   let cache = { scene: null, map: new Map() };
   let mapSha1 = null, fileNote = '';
@@ -888,6 +889,29 @@ export function createLevels(env) {
       else { d.edges.add(k); if (sub) d.subEdges.add(k); else d.subEdges.delete(k); }
     }
   }
+  // ---- marked good: warnings marked intentional, and spots marked by hand ("good:x,y"). Each key has a place.
+  function markPos(k) {
+    const m = /^(drop|stair-cut|wallface|good):(-?\d+),(-?\d+)(?:,([EN]))?(?::([NESW]))?$/.exec(k);
+    if (!m) return null;
+    const x = +m[2], y = +m[3];
+    if (m[4] === 'E') return [x + 1, y + 0.5];
+    if (m[4] === 'N') return [x + 0.5, y + 1];
+    if (m[5]) { const [dx, dy] = DIRS[m[5]]; return [x + 0.5 + dx * 0.4, y + 0.5 + dy * 0.4]; }
+    return [x + 0.5, y + 0.5];
+  }
+  const markName = (k) => k.startsWith('good:') ? 'Marked by hand' : k.startsWith('drop:') ? 'Drop' : k.startsWith('stair-cut:') ? 'Cut through stairs' : k.startsWith('wallface:') ? 'Wall face in two heights' : k;
+  // click in the Mark good tool: the warning ring nearest the cursor is marked (or unmarked); a marker there is
+  // removed; elsewhere a hand-made marker goes on the tile
+  function markAt(h, remove) {
+    const d = doc.g(h.uid), an = analysis.get(h.uid), R2 = 0.45;
+    let best = null, bd = R2 * R2;
+    for (const k of d.intentional) { const p = markPos(k); if (!p) continue; const dd = (p[0] - h.lx) ** 2 + (p[1] - h.ly) ** 2; if (dd < bd) { bd = dd; best = { k, on: true }; } }
+    if (an) for (const w of an.warnings) if (w.kind === 'check' && w.key && !d.intentional.has(w.key)) { const dd = (w.x - h.lx) ** 2 + (w.y - h.ly) ** 2; if (dd < bd) { bd = dd; best = { k: w.key, on: false }; } }
+    if (best) { if (best.on) d.intentional.delete(best.k); else if (!remove) d.intentional.add(best.k); return true; }
+    if (remove) return false;
+    const [x, y] = tileOf(h); d.intentional.add('good:' + x + ',' + y); return true;
+  }
+
   // ---- dot tool: points on a half-tile lattice (X, Y = 2 × position). Both odd: a tile centre; one odd: the
   // middle of a tile edge; both even: a tile corner. Neighbouring points are joined by cut pieces: centre to
   // edge middle = an arm of that tile; edge middle to corner = half an edge cut. A dot joins itself to every
@@ -1677,6 +1701,7 @@ export function createLevels(env) {
     } else if (ui.mode === 'clear') { clearPart(h); drag = null; }
     else if (ui.mode === 'edge') { edgeAt(h); drag = null; }
     else if (ui.mode === 'fill') { drag = null; if (!fillAt(h)) { doc.undoStack.pop(); return; } }
+    else if (ui.mode === 'mark') { drag = null; if (!markAt(h, e.altKey)) { doc.undoStack.pop(); return; } }
     else if (ui.mode === 'connect') { const [X, Y] = latticeAt(h); dotAt(h, e.altKey); drag = { kind: 'dot', uid: h.uid, last: [X, Y], remove: e.altKey }; }
     else if (ui.mode === 'stairs') { stairsAt(h, e.altKey); drag = null; }
     else if (ui.mode === 'erase') { drag = { kind: 'erase', uid: h.uid }; eraseAt(h); }
@@ -2026,6 +2051,13 @@ export function createLevels(env) {
           if (p[2] === 'E') { g.moveTo(x + 1, y); g.lineTo(x + 1, y + 1); } else { g.moveTo(x, y + 1); g.lineTo(x + 1, y + 1); }
         }
         g.stroke(); g.setLineDash([]);
+        if (L.good) for (const k of d.intentional) {
+          const p = markPos(k); if (!p) continue;
+          const r = Math.max(5, s * 0.14) / s;
+          g.beginPath(); g.arc(p[0], p[1], r, 0, Math.PI * 2); g.fillStyle = 'rgba(30,140,60,.85)'; g.fill();
+          g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1.5, s * 0.03) / s; g.beginPath();
+          g.moveTo(p[0] - r * 0.45, p[1]); g.lineTo(p[0] - r * 0.1, p[1] - r * 0.4); g.lineTo(p[0] + r * 0.5, p[1] + r * 0.4); g.stroke();
+        }
         if (L.problems) for (const w of an.warnings) if (w.kind === 'check' && !w.ok) {
           g.beginPath(); g.arc(w.x, w.y, Math.max(4, s * 0.12) / s, 0, Math.PI * 2);
           g.strokeStyle = '#ffa53b'; g.lineWidth = 2 / s; g.stroke();
@@ -2059,6 +2091,8 @@ export function createLevels(env) {
         g.fillStyle = altDown ? '#ffffff' : '#ff2bd6'; g.fill();
       } else if (ui.mode === 'fill') {
         g.strokeStyle = lvColor(); g.lineWidth = 3 / s; g.strokeRect(x + 0.1, y + 0.1, 0.8, 0.8);
+      } else if (ui.mode === 'mark') {
+        g.strokeStyle = '#58e07a'; g.lineWidth = 2 / s; g.beginPath(); g.arc(hover.lx, hover.ly, 0.45, 0, Math.PI * 2); g.stroke();
       } else if (ui.mode === 'rooms') {
         if (ui.roomTool === 'space') { const r = (ui.brush - 1) / 2; g.strokeStyle = '#9ad0ff'; g.setLineDash([4 / s, 3 / s]); g.strokeRect(x - r, y - r, 1 + 2 * r, 1 + 2 * r); g.setLineDash([]); }
       } else if (ui.mode === 'edge') {
@@ -2343,6 +2377,7 @@ export function createLevels(env) {
     stubs: 'Floor stubs (cyan) and roof stubs (orange) with their heights',
     stairs: 'Stairs, their direction, kind and set bottom step',
     problems: 'Red dashed edges where an error is, orange rings for things to check',
+    good: 'Green ticks: checks marked intentional and spots marked good by hand (Mark good tool)',
     heat: 'The tile view chosen under Visibility (turns on, sees, wasted, longest sight line, sees space)',
     vis: 'In the Rooms tool: what the selected room sees, and the tile check view',
     chosen: 'Rooms chosen for export (blue)',
@@ -2356,7 +2391,10 @@ export function createLevels(env) {
     const marked = all.filter(w => w.ok);
     all = all.filter(w => !w.ok);
     const errors = all.filter(w => w.kind === 'error').length, checks = all.length - errors;
-    const listed = ui.showMarked ? [...all, ...marked] : all;
+    const listed = all;
+    const liveKeys = new Set(marked.map(w => w.key));
+    const goods = [];
+    for (const [uid, d] of doc.grids) for (const k of d.intentional) goods.push({ uid, k, p: markPos(k), live: liveKeys.has(k) });
     let nf = 0, nr = 0, cuts = 0, edges = 0, stairs = 0, set = 0, sset = 0, air = 0;
     for (const d of doc.grids.values()) { nf += d.floor.size; nr += d.roof.size; cuts += d.cuts.size; edges += halvesOf(d.edges).size; stairs += d.stairs.size; set += d.cutLevels.size; sset += d.stairLevels.size; }
     for (const a of analysis.values()) air += a.stairInfo.filter(i => i.airlock).length;
@@ -2371,7 +2409,7 @@ export function createLevels(env) {
       <div class="row gap wrap">
         <label class="tglbtn"><input type="checkbox" id="lvShow" ${ui.show ? 'checked' : ''}> Show overlay</label>
       </div>
-      <div class="lvlayers">${[['levels', 'Heights'], ['rooms', 'Rooms'], ['cuts', 'Cuts'], ['stubs', 'Stubs'], ['stairs', 'Stairs'], ['problems', 'Errors and checks'], ['heat', 'Tile view'], ['vis', 'What’s seen'], ['chosen', 'Chosen rooms']]
+      <div class="lvlayers">${[['levels', 'Heights'], ['rooms', 'Rooms'], ['cuts', 'Cuts'], ['stubs', 'Stubs'], ['stairs', 'Stairs'], ['problems', 'Errors and checks'], ['good', 'Marked good'], ['heat', 'Tile view'], ['vis', 'What’s seen'], ['chosen', 'Chosen rooms']]
         .map(([k, t]) => `<label class="tglbtn" title="${esc(LAYER_TIPS[k])}"><input type="checkbox" class="lvlay" data-l="${k}" ${ui.lay[k] ? 'checked' : ''} ${ui.show ? '' : 'disabled'}> ${t}</label>`).join('')}</div>
       <h4>Layer</h4>
       <div class="row gap">${opt('layer', 'floor', 'Floor', ui.layer)}${opt('layer', 'roof', 'Roof (from the tile’s floor)', ui.layer)}</div>
@@ -2382,6 +2420,7 @@ export function createLevels(env) {
         ${modeBtn('cut', 'Cut tile', 'Click places the chosen shape exactly; drag places it on every tile you pass. R turns the shape. Alt+click near an edge of a cut tile adds or removes that arm.')}
         ${modeBtn('clear', 'Clear set part', 'Click a part of a cut tile to put it back to worked out (this layer), or stairs to unset the bottom step. Right-click does the same in any mode.')}
         ${modeBtn('fill', '🪣 Fill bucket', 'Fill bucket for the current layer (floor or roof): click a tile and the level spreads over every tile it can reach, walls, windows and doors included, until it meets a cut (main or sub, middle or edge) or space. Cut tiles and stairs keep following their neighbours; cuts through walls take the level on the parts it reaches.')}
+        ${modeBtn('mark', '✓ Mark good', 'Click a warning ring (orange) to mark it as intentional, or anywhere to put a “marked good” marker on that tile. Click a green marker to remove it. Alt+click only removes.')}
         ${modeBtn('connect', 'Dot cut', 'Click a tile centre, the middle of a tile side, or a tile corner to put a dot there. It joins itself to the cuts and dots next to it (also across one free point in a straight line). Click dots one after another, or drag, to draw a cut. Alt+click or Alt+drag removes the cut pieces at those points.')}
         ${modeBtn('edge', 'Edge cut', 'Click next to a tile edge to cut exactly on that edge, whole or half (click again to remove). A half edge cut meets a middle cut at the edge.')}
         ${modeBtn('stairs', 'Stairs', 'Click a tile to make it stairs. Auto points them uphill; clicking again turns them. Alt+click removes. To cut through stairs, place a cut tile on them.')}
@@ -2428,8 +2467,11 @@ export function createLevels(env) {
       </div>
       <p class="hint">Stairs: 1 level small, 2 steep, 3–4 a ladder. Walls, windows and doors have a floor; ceilings go on floors only (unless overridden). Floors and ceilings (floor + roof) may only change across a cut, main or sub.</p>
       <h4>Warnings <span class="lvcount">${errors} error${errors === 1 ? '' : 's'}, ${checks} to check</span></h4>
-      ${marked.length ? `<label class="row tglbtn"><input type="checkbox" id="lvShowMarked" ${ui.showMarked ? 'checked' : ''}> Show the ${marked.length} marked intentional</label>` : ''}
+
       <div class="lvwarn">${listed.length ? listed.slice(0, 300).map((w, i) => `<div class="lvwrow"><button class="lvw ${w.kind}${w.ok ? ' ok' : ''}" data-i="${i}">${w.ok ? 'Intentional: ' : w.kind === 'check' ? 'Check: ' : ''}${esc(w.msg)} <small>(${Math.floor(w.x)}, ${Math.floor(w.y)})</small></button>${w.key && w.kind === 'check' ? `<button class="lvok" data-i="${i}" title="${w.ok ? 'Not intentional after all: list it again' : 'Mark as intentional: hide it from the list and the map'}">${w.ok ? '↺' : '✓'}</button>` : ''}</div>`).join('') + (listed.length > 300 ? `<p class="hint">…and ${listed.length - 300} more</p>` : '') : '<p class="hint">None.</p>'}</div>
+      <h4>Marked good <span class="lvcount">${goods.length}</span></h4>
+      <p class="hint">Checks you marked intentional (✓ next to a warning) and spots marked by hand with the <b>Mark good</b> tool. Shown as green ticks (layer “Marked good”). Click one to go there, × to remove it.</p>
+      ${goods.length ? `<div class="lvwarn">${goods.slice(0, 300).map((g2, i) => `<div class="lvwrow"><button class="lvw good" data-g="${i}">${esc(markName(g2.k))}${g2.live ? '' : g2.k.startsWith('good:') ? '' : ' (no longer flagged)'} <small>(${g2.p ? Math.floor(g2.p[0]) + ', ' + Math.floor(g2.p[1]) : '?'})</small></button><button class="lvok lvgdel" data-g="${i}" title="Remove this mark">×</button></div>`).join('')}</div>` : ''}
       <h4>File</h4>
       <p class="hint">${nf} floor and ${nr} roof tiles assigned, ${cuts} cut tiles (${set} with parts set by hand), ${edges} edge cuts, ${stairs} stairs${sset ? ` (${sset} with a set bottom step)` : ''}${air ? `, ${air} in an airlock` : ''}.</p>
       <div class="row gap wrap">
@@ -2460,7 +2502,8 @@ export function createLevels(env) {
       if (d.intentional.has(w.key)) d.intentional.delete(w.key); else d.intentional.add(w.key);
       changed();
     });
-    const sm = p.querySelector('#lvShowMarked'); if (sm) sm.onchange = (e) => { ui.showMarked = e.target.checked; renderPane(); };
+    p.querySelectorAll('.lvw.good').forEach(b => b.onclick = () => { const g2 = goods[+b.dataset.g]; if (g2.p) env.jumpTo(g2.uid, g2.p[0], g2.p[1]); });
+    p.querySelectorAll('.lvgdel').forEach(b => b.onclick = () => { const g2 = goods[+b.dataset.g]; doc.snapshot(); doc.g(g2.uid).intentional.delete(g2.k); changed(); });
     p.querySelector('#lvSave').onclick = save;
     const fi = p.querySelector('#lvFile');
     p.querySelector('#lvOpen').onclick = () => fi.click();

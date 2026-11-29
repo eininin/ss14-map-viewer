@@ -524,3 +524,4 @@ label.dimmed { opacity: .45; }
 .lvw.ok { opacity: .6; }
 .lvok { background: #20252b; border: 1px solid #2c333b; color: #9fe2a7; border-radius: 4px; padding: 0 7px; cursor: pointer; font-size: 12px; }
 .lvok:hover { background: #2a3139; }
+.lvw.good { border-left: 3px solid #3cc164; }
