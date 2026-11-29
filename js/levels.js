@@ -1957,9 +1957,10 @@ export function createLevels(env) {
     return `
       <h4>Export rooms <span class="lvcount">${ids.length} chosen</span></h4>
       <p class="hint"><b>Shift+click</b> rooms to choose them (blue). Exports the map with only their tiles (<b>.yml</b>, same coordinates and grid, the original text with the rest cut out) and the matching <b>.levels.json</b> with the same room ids, names and visibility, plus where it came from.</p>
-      ${ids.length ? `<div class="lvvislist">${ids.map(id => `<span class="lvvis"><i style="background:${roomColor(id)}"></i>#${id}${R.byId.get(id).name ? ' ' + esc(R.byId.get(id).name) : ''}</span>`).join('')}</div>` : ''}
+      ${ids.length > 40 ? `<p class="hint">${ids.length} rooms chosen${R.list.length === ids.length ? ' (all of them)' : ''}.</p>` : ids.length ? `<div class="lvvislist">${ids.map(id => `<span class="lvvis"><i style="background:${roomColor(id)}"></i>#${id}${R.byId.get(id).name ? ' ' + esc(R.byId.get(id).name) : ''}</span>`).join('')}</div>` : ''}
       <div class="row gap wrap">
         <button class="btn small primary" id="lvExpRooms" ${ids.length ? '' : 'disabled'}>Export ${ids.length || ''} room${ids.length === 1 ? '' : 's'}</button>
+        <button class="btn small" id="lvExpAll">Choose all rooms</button>
         <button class="btn small" id="lvExpClear" ${ids.length ? '' : 'disabled'}>Clear choice</button>
       </div>`;
   }
@@ -2123,6 +2124,14 @@ export function createLevels(env) {
     const rw = p.querySelector('#lvRoofWalls'); if (rw) rw.onchange = (e) => { ui.roofWalls = e.target.checked; };
     const nh = p.querySelector('#lvNoHull'); if (nh) nh.onchange = (e) => setNoHull(e.target.checked);
     const xr = p.querySelector('#lvExpRooms'); if (xr) xr.onclick = exportRooms;
+    const xa = p.querySelector('#lvExpAll'); if (xa) xa.onclick = () => {
+      // every room of the grid already chosen from, else of the grid with the most rooms
+      let uid = [...exportSel.keys()][0];
+      if (uid == null) { let best = -1; for (const u of gridUids()) { const n = roomsOf(u).list.length; if (n > best) { best = n; uid = u; } } }
+      if (uid == null || !roomsOf(uid).list.length) { env.toast('No rooms on this map yet', true); return; }
+      exportSel.clear(); exportSel.set(uid, new Set(roomsOf(uid).list.map(r => r.id)));
+      renderPane(); env.redraw();
+    };
     const xc = p.querySelector('#lvExpClear'); if (xc) xc.onclick = () => { exportSel.clear(); renderPane(); env.redraw(); };
     const vck = p.querySelector('#lvVisCheck'); if (vck) vck.onchange = (e) => { ui.visCheck = e.target.checked; ui.visLock = null; renderPane(); env.redraw(); };
     if (ui.visCheck) renderVisList();
