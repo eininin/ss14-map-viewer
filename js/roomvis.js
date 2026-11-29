@@ -5,6 +5,7 @@
 // From each eye point, a permissive cast: a cell counts as seen if any ray from the point reaches any part
 // of it. Rays that leave the grid see Outside (room id 0), as do seen cells with no room. Cells that block
 // sight (walls) stop the rays; the wall cell that's hit is seen, nothing behind it.
+// Seeing a cell with no map tile (or past the grid) also adds -2: space was seen.
 // Runs in a worker (roomvis-worker.js) or directly.
 
 // grid: { w, h, block: Uint8Array(w*h), owner: Int32Array(w*h) }  (cell = half a tile; owner 0 = outside)
@@ -18,6 +19,7 @@ export function seenFrom(grid, eyes, seen = new Set(), onEye, cells) {
     if (own) seen.add(own);
     const own2 = grid.owner2 ? grid.owner2[Math.floor(py) * w + Math.floor(px)] : -1;
     if (own2 > 0) seen.add(own2);
+    if (grid.space && grid.space[Math.floor(py) * w + Math.floor(px)]) seen.add(-2);
     if (cells) cells[Math.floor(py) * w + Math.floor(px)] = 1;
     const local = onEye ? new Set() : seen;
     for (let q = 0; q < 4; q++) cone(grid, px, py, q, local, cells);
@@ -44,7 +46,7 @@ function cone(grid, px, py, q, seen, cells) {
   const v0 = Math.floor(V);
   for (let j = 1; open.length; j++) {
     const v = v0 + j;
-    if (v >= vMax) { seen.add(0); return; }   // still open past the grid: sight goes out into space
+    if (v >= vMax) { seen.add(0); seen.add(-2); return; }   // still open past the grid: sight goes out into space
     const near = v - V, far = near + 1;
     let blocks = null, lastU = -Infinity;
     // only the cells under the open slopes
@@ -61,10 +63,11 @@ function cone(grid, px, py, q, seen, cells) {
         let vis = false;
         for (let k = i; k < open.length; k += 2) { if (open[k] >= s1 - 1e-9) break; if (open[k + 1] > s0 + 1e-9) { vis = true; break; } }
         if (!vis) continue;
-        if (u < 0 || u >= uMax) { seen.add(0); continue; }
+        if (u < 0 || u >= uMax) { seen.add(0); seen.add(-2); continue; }
         const c = cell(u, v);
         // a wall stops the ray, but the part of it that's hit is seen (and so is the room it belongs to)
         seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]);
+        if (grid.space && grid.space[c]) seen.add(-2);        // space seen (for "Space" in the lists)
         if (cells) cells[c] = 1;
         if (block[c]) (blocks || (blocks = [])).push(s0, s1);
       }

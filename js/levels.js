@@ -13,7 +13,7 @@
 // in half anyway, so levels may differ across them. A tile that was never painted counts as 0; a tile
 // painted 0 is "assigned" and shown in the 0 colour.
 
-import { tileEyes, seenFrom } from './roomvis.js?v=5';
+import { tileEyes, seenFrom } from './roomvis.js?v=6';
 import { eyePolygon, blockerCorners, tileKey } from './fov-view.js?v=72';
 import { exportSelection } from './exportsel.js?v=2';
 
@@ -648,7 +648,7 @@ export function createLevels(env) {
   // env: { pane, getScene, getRenderer, gridLocal, gridWorld, setGridXf, camScale, redraw, jumpTo, toast,
   //        download, mapSource, mapKey, getArea, setTool, isActive, safeName, lsGet, lsSet }
   const doc = new LevelsDoc();
-  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visCheck: false, visLock: null };
+  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visHeat: false, visCheck: false, visLock: null };
   let analysis = new Map();
   let cache = { scene: null, map: new Map() };
   let mapSha1 = null, fileNote = '';
@@ -1181,24 +1181,57 @@ export function createLevels(env) {
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
     return (h >>> 0).toString(36) + ':' + str.length;
   }
-  function visGrid(uid) {
-    const R = roomsOf(uid), blocks = sightBlockTiles(uid), dd = doc.grids.get(uid);
-    const all = new Set([...tilesOf(uid), ...R.space]);
+  // the half-tile grid for visibility. only: when set (chosen rooms), every other room counts as space: its
+  // walls don't block and it belongs to no room. margin: tiles around the station that get looked from too.
+  function visGrid(uid, only = null, margin = 0) {
+    const R = roomsOf(uid), blocks = sightBlockTiles(uid), mapT = tilesOf(uid);
+    const all = new Set([...mapT, ...R.space]);
+    const chosenAt = (k, si) => { const id = R.roomAt(k, si); return id != null && (!only || only.has(id)) ? id : null; };
+    // the station: every room tile (with only: the chosen rooms' tiles)
+    const station = new Set();
+    for (const k of all) { if (!only) { station.add(k); continue; } for (let si = 0; si < 8; si++) if (chosenAt(k, si) != null) { station.add(k); break; } }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const k of all) { const [x, y] = unkey(k); if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
-    x0 -= 1; y0 -= 1; x1 += 1; y1 += 1;
-    const w = (x1 - x0 + 1) * 2, h = (y1 - y0 + 1) * 2, block = new Uint8Array(w * h), owner = new Int32Array(w * h), owner2 = new Int32Array(w * h).fill(-1);
-    const put = (x, y, qi, b, o, o2) => { const c = ((y - y0) * 2 + (qi >> 1)) * w + (x - x0) * 2 + (qi & 1); block[c] = b; owner[c] = o; if (o2 != null) owner2[c] = o2; };
+    for (const k of station) { const [x, y] = unkey(k); if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
+    if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 0; }
+    x0 -= margin + 1; y0 -= margin + 1; x1 += margin + 1; y1 += margin + 1;
+    const w = (x1 - x0 + 1) * 2, h = (y1 - y0 + 1) * 2;
+    const block = new Uint8Array(w * h), owner = new Int32Array(w * h), owner2 = new Int32Array(w * h).fill(-1), space = new Uint8Array(w * h).fill(1);
     for (const k of all) {
-      const [x, y] = unkey(k), b = blocks.has(k) ? 1 : 0;
+      const [x, y] = unkey(k);
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      const inSt = station.has(k), b = blocks.has(k) && inSt ? 1 : 0, sp = (!mapT.has(k) || !inSt) ? 1 : 0;
       // one cell per quarter; when a diagonal puts its two slices in different rooms, it sees both
       for (let qi = 0; qi < 4; qi++) {
-        const a = R.roomAt(k, QS[qi][0]) || 0, c = R.roomAt(k, QS[qi][1]) || 0;
-        put(x, y, qi, b, a, c !== a ? c : null);
+        const a = chosenAt(k, QS[qi][0]) || 0, c2 = chosenAt(k, QS[qi][1]) || 0;
+        const c = ((y - y0) * 2 + (qi >> 1)) * w + (x - x0) * 2 + (qi & 1);
+        block[c] = b; owner[c] = a; if (c2 !== a) owner2[c] = c2; space[c] = sp;
       }
     }
-    for (const k of blocks) if (!all.has(k)) { const [x, y] = unkey(k); if (x >= x0 && x <= x1 && y >= y0 && y <= y1) for (let qi = 0; qi < 4; qi++) put(x, y, qi, 1, 0); }
-    return { grid: { w, h, block, owner, owner2 }, x0, y0 };
+    return { grid: { w, h, block, owner, owner2, space }, x0, y0, x1, y1, station };
+  }
+  // the tiles around the station (within margin, Chebyshev distance) that aren't part of it: looked from too
+  function marginTiles(uid, G, margin, only) {
+    if (!margin) return [];
+    const W = G.x1 - G.x0 + 1, H = G.y1 - G.y0 + 1, dist = new Int32Array(W * H).fill(-1), q = [];
+    for (const k of G.station) { const [x, y] = unkey(k), i = (y - G.y0) * W + (x - G.x0); if (i >= 0 && i < dist.length) { dist[i] = 0; q.push(i); } }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = i % W, y = (i - x) / W;
+      if (dist[i] >= margin) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const j = ny * W + nx;
+        if (dist[j] < 0) { dist[j] = dist[i] + 1; q.push(j); }
+      }
+    }
+    const blocks = sightBlockTiles(uid), out = [];
+    for (let i = 0; i < dist.length; i++) {
+      if (dist[i] <= 0) continue;
+      const x = i % W + G.x0, y = (i - i % W) / W + G.y0, k = key(x, y);
+      if (blocks.has(k) && G.station.has(k)) continue;
+      out.push([x, y]);
+    }
+    return out;
   }
   // eye points of one room: 9×9 per tile that doesn't block sight (only in its own quarters on a split tile)
   function roomJob(uid, R, room, x0, y0) {
@@ -1268,8 +1301,8 @@ export function createLevels(env) {
     const vt = ui.visLock || hover;
     if (!vt) { el.innerHTML = '<p class="hint">Point at a tile.</p>'; return; }
     const R = roomsOf(vt.uid), list = tileList(vt.uid, vt.x, vt.y), lv = liveView(vt.uid, vt.x, vt.y);
-    const ids = [...list.set].sort((a, b) => (a === 0) - (b === 0) || a - b);
-    const nm = (id) => id === 0 ? 'Outside' : `#${id}${R.byId.get(id) && R.byId.get(id).name ? ' ' + esc(R.byId.get(id).name) : ''}`;
+    const ids = [...list.set].sort(visSort);
+    const nm = (id) => id === 0 ? 'Outside' : id === -2 ? 'Space' : `#${id}${R.byId.get(id) && R.byId.get(id).name ? ' ' + esc(R.byId.get(id).name) : ''}`;
     const differs = list.baked && (ids.length !== lv.seen.size || ids.some(i => !lv.seen.has(i)));
     el.innerHTML = `<p class="hint"><b>Tile ${vt.x}, ${vt.y}</b>${ui.visLock ? ' (held; click it again to let go)' : ''}: ${list.baked ? 'baked list' : 'not baked, worked out live'}${lv.blocked ? ' · this tile blocks sight, it has no eye points' : ''}</p>
       <div class="lvvislist">${ids.map(id => `<span class="lvvis"><i style="background:${id === 0 ? '#555' : roomColor(id)}"></i>${nm(id)}</span>`).join('') || '<span class="hint">nothing</span>'}</div>
@@ -1281,7 +1314,7 @@ export function createLevels(env) {
     return { v, stale: v.sig !== visSig(uid) };
   }
   // only: when set, the lists only ever name these rooms (and Outside); the others aren't mentioned
-  function bakeRooms(uid, ids, only = null) {
+  function bakeRooms(uid, ids, only = null, withMargin = false) {
     if (bake) { env.toast('Already baking; wait or cancel it', true); return; }
     if (!env.getScene()) return;
     const R = roomsOf(uid), sig = visSig(uid);
@@ -1293,15 +1326,22 @@ export function createLevels(env) {
       const keepT = new Set(); for (const id of only) { const r = R.byId.get(id); if (r) for (const k of r.tiles) keepT.add(k); }
       for (const k of [...v.tiles.keys()]) if (!keepT.has(k)) v.tiles.delete(k);
     }
-    const { grid, x0, y0 } = visGrid(uid);
+    const margin = withMargin ? Math.max(0, Math.min(200, ui.visMargin | 0)) : 0;
+    const G = visGrid(uid, only, margin), { grid, x0, y0 } = G;
     const jobs = ids.map(id => roomJob(uid, R, R.byId.get(id), x0, y0)).filter(j => j.tiles.length);
+    // the tiles around the station (and, with only, the rooms that aren't chosen): Outside, fewer eye points
+    if (margin) {
+      const n = Math.max(1, Math.min(9, ui.visOuterN | 0)), out = { room: 0, tiles: [] };
+      for (const [x, y] of marginTiles(uid, G, margin, only)) out.tiles.push([x, y, Float64Array.from(tileEyes(x - x0, y - y0, n, VIS_INSET, []))]);
+      if (out.tiles.length) jobs.push(out);
+    }
     if (!jobs.length) { env.toast('Nothing to bake: those rooms have no tiles to stand on', true); return; }
     // every tile of every room is one piece of work, shared out over several workers
     const units = [];
     for (const j of jobs) for (const [x, y, eyes] of j.tiles) units.push([j.room, x, y, eyes]);
     const K = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1, units.length));
     const workers = [];
-    try { for (let i = 0; i < K; i++) workers.push(new Worker(new URL('./roomvis-worker.js?v=6', import.meta.url), { type: 'module' })); }
+    try { for (let i = 0; i < K; i++) workers.push(new Worker(new URL('./roomvis-worker.js?v=7', import.meta.url), { type: 'module' })); }
     catch (e) { workers.forEach(w => w.terminate()); env.toast('Could not start the visibility workers: ' + e.message, true); return; }
     const t0 = performance.now();
     bake = { workers, uid, fresh: null, rooms: jobs.length, total: units.length, done: 0, eyes: units.reduce((n, u) => n + u[3].length / 2, 0) };
@@ -1310,9 +1350,11 @@ export function createLevels(env) {
     bake.fresh = fresh;
     for (const id of fresh) v.rooms.set(id, new Set());
     for (const j of jobs) for (const [x, y] of j.tiles) { const k = key(x, y); if (!R.partRoom.has(k)) v.tiles.delete(k); }
+    v.only = only ? [...only] : null; v.margin = margin;
     let finished = 0, lastPaint = 0;
     const finish = () => {
       workers.forEach(w => w.terminate());
+      fillMissing(uid, v, only);
       const ms = performance.now() - t0, n = bake.rooms;
       bake = null;
       saveVis();
@@ -1326,11 +1368,11 @@ export function createLevels(env) {
         if (m.type === 'tiles') {
           for (const [room, x, y, ids] of m.items) {
             const rs = v.rooms.get(room);
-            for (const id of ids) if (id !== room && (!only || id === 0 || only.has(id))) rs.add(id);
+            for (const id of ids) if (id !== room && id >= 0 && (!only || id === 0 || only.has(id))) rs.add(id);
             const k = key(x, y);
             if (!v.tiles.has(k)) v.tiles.set(k, new Set());
             const ts = v.tiles.get(k);
-            for (const id of ids) if (!only || id === 0 || only.has(id)) ts.add(id);
+            for (const id of ids) if (!only || id <= 0 || only.has(id)) ts.add(id);
           }
           bake.done += m.items.length;
           if (performance.now() - lastPaint > 400) { lastPaint = performance.now(); renderPane(); }
@@ -1340,6 +1382,33 @@ export function createLevels(env) {
       w.postMessage({ grid, tiles: units.filter((u, i) => i % K === wi) });
     });
     renderPane();
+  }
+  // every room tile gets a list: tiles nobody stood on (walls) take what the 8 tiles around them see, and
+  // every tile's list holds its own room(s)
+  function fillMissing(uid, v, only) {
+    const R = roomsOf(uid), ok = (id) => id != null && (!only || only.has(id));
+    const roomTiles = [];
+    for (const k of [...R.tileRoom.keys(), ...R.partRoom.keys()]) {
+      const ids = new Set([0, 1, 2, 3, 4, 5, 6, 7].map(si => R.roomAt(k, si)).filter(ok));
+      if (ids.size) roomTiles.push([k, ids]);
+    }
+    for (let pass = 0; pass < 4; pass++) {
+      let left = 0;
+      const before = new Map(v.tiles);
+      for (const [k, ids] of roomTiles) {
+        if (before.has(k)) continue;
+        const [x, y] = unkey(k), set = new Set();
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nb = before.get(key(x + dx, y + dy)); if (nb) for (const id of nb) set.add(id); }
+        if (set.size) { for (const id of ids) set.add(id); v.tiles.set(k, set); } else left++;
+      }
+      if (!left) break;
+    }
+    for (const [k, ids] of roomTiles) { const set = v.tiles.get(k) || new Set(); for (const id of ids) set.add(id); v.tiles.set(k, set); }
+    // room lists take in their tiles' lists
+    for (const [id, rs] of v.rooms) {
+      const room = R.byId.get(id);
+      if (room) for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id && o >= 0) rs.add(o); }
+    }
   }
   // every tile also gets what the 8 tiles around it see (where those have lists), and each room's list
   // takes in its tiles' lists; done once per click, from the lists as they were
@@ -1361,13 +1430,75 @@ export function createLevels(env) {
       for (const [id, rs] of v.rooms) {
         const room = R.byId.get(id);
         if (!room) continue;
-        for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id) rs.add(o); }
+        for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id && o >= 0) rs.add(o); }
       }
       grids++;
     }
     if (!grids) { env.toast('Bake visibility first (the lists must be current)', true); return; }
     saveVis(); renderPane(); env.redraw();
     env.toast(added ? `Added ${added} room${added === 1 ? '' : 's'} to tile lists from the 8 tiles around them` : 'Nothing to add: every tile already lists what its neighbours see');
+  }
+  // ---- visibility.json for Unity: room names, the room under every half tile, and each tile's list
+  function rle(values) {
+    const out = [];
+    for (let i = 0; i < values.length;) { let j = i; while (j < values.length && values[j] === values[i]) j++; out.push([values[i], j - i]); i = j; }
+    return out;
+  }
+  function exportUnityVis() {
+    const uid = [...vis.keys()].find(u => { const st = visState(u); return st.v && !st.stale; });
+    if (uid == null) { env.toast('Bake visibility first (the lists must be current)', true); return; }
+    const v = vis.get(uid), R = roomsOf(uid), only = v.only ? new Set(v.only) : null;
+    const ids = R.list.filter(r => !only || only.has(r.id)).map(r => r.id);
+    const names = ['Outside'], idx = new Map([[0, 0]]);
+    for (const id of ids) { const r = R.byId.get(id); idx.set(id, names.length); names.push('Room ' + (r.name || String(id))); }
+    const nameOf = (id) => id === 0 ? 'Outside' : id === -2 ? 'Space' : idx.has(id) ? names[idx.get(id)] : null;
+    // the area: every tile with a list or in an exported room
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const grow = (k) => { const [x, y] = unkey(k); if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; };
+    for (const k of v.tiles.keys()) grow(k);
+    for (const id of ids) for (const k of R.byId.get(id).tiles) grow(k);
+    const W = x1 - x0 + 1, H = y1 - y0 + 1, T = 2 * ui.unityScale;
+    // room grid: half tiles
+    const rg = new Array(W * 2 * H * 2).fill(0);
+    for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
+      const k = key(tx + x0, ty + y0);
+      for (let qi = 0; qi < 4; qi++) {
+        const id = R.roomAt(k, QS[qi][0]);
+        rg[(ty * 2 + (qi >> 1)) * W * 2 + tx * 2 + (qi & 1)] = id != null && idx.has(id) ? idx.get(id) : 0;
+      }
+    }
+    // tile lists, each distinct list once
+    const sets = [], setIdx = new Map(), tv = new Array(W * H).fill(-1);
+    let missing = 0, missingOwn = 0;
+    for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
+      const k = key(tx + x0, ty + y0), set = v.tiles.get(k);
+      const own = new Set([0, 1, 2, 3, 4, 5, 6, 7].map(si => R.roomAt(k, si)).filter(id => id != null && idx.has(id)));
+      if (!set) { if (own.size) missing++; continue; }
+      for (const o of own) if (!set.has(o)) missingOwn++;
+      const list = [...new Set([...set, ...own])].sort(visSort).map(nameOf).filter(Boolean);
+      const sk = list.join('\n');
+      if (!setIdx.has(sk)) { setIdx.set(sk, sets.length); sets.push(list); }
+      tv[ty * W + tx] = setIdx.get(sk);
+    }
+    const out = {
+      room_names: names,
+      room_grid: { origin: [x0 * T, y0 * T], cell: T / 2, width: W * 2, height: H * 2, rle: rle(rg) },
+      tile_visibility: { origin: [x0 * T, y0 * T], cell: T, width: W, height: H, rle: rle(tv), sets },
+      source: { map: String((env.mapSource() || {}).name || '').split('/').pop(), grid: uid, rooms: ids, margin: v.margin || 0, units: ui.unityScale === 1 ? 'blender' : 'metres' },
+    };
+    env.download(new Blob([JSON.stringify(out) + '\n'], { type: 'application/json' }), 'visibility.json');
+    env.toast(`visibility.json: ${names.length - 1} rooms, ${W}×${H} tiles, ${sets.length} lists` + (missing ? ` · ${missing} room tiles have no list (bake again)` : '') + (missingOwn ? ` · ${missingOwn} own rooms added` : ''), !!missing);
+  }
+  // how much each tile turns on: the tiles of every room in its list
+  function heatOf(uid) {
+    const st = visState(uid);
+    if (!st.v || st.stale) return null;
+    const R = roomsOf(uid), ck = uid + '|' + ver + '|' + st.v.tiles.size;
+    if (heatOf.c && heatOf.c.k === ck) return heatOf.c;
+    const vals = new Map(); let max = 1;
+    for (const [k, set] of st.v.tiles) { let n = 0; for (const id of set) { const r = id > 0 && R.byId.get(id); if (r) n += r.size; } vals.set(k, n); if (n > max) max = n; }
+    heatOf.c = { k: ck, vals, max };
+    return heatOf.c;
   }
   function cancelBake() {
     if (!bake) return;
@@ -1390,14 +1521,14 @@ export function createLevels(env) {
     if (o) for (const uid of Object.keys(o)) vis.set(uid, { sig: o[uid].sig, rooms: new Map(o[uid].rooms.map(([id, a]) => [id, new Set(a)])), tiles: new Map(o[uid].tiles.map(([k, a]) => [k, new Set(a)])) });
   }
   // the lists as written: both directions, sorted, "outside" for 0 and last
-  const visName = (id) => id === 0 ? 'outside' : String(id);
-  const visSort = (a, b) => (a === 0) - (b === 0) || a - b;
+  const visName = (id) => id === 0 ? 'outside' : id === -2 ? 'space' : String(id);
+  const visSort = (a, b) => (a <= 0) - (b <= 0) || (a <= 0 && b <= 0 ? b - a : a - b);
   function visFor(uid) {
     const { v, stale } = visState(uid);
     if (!v || stale) return null;
     const lists = new Map();
     const add = (a, b) => { if (a === b) return; if (!lists.has(a)) lists.set(a, new Set()); lists.get(a).add(b); };
-    for (const [id, s] of v.rooms) for (const o of s) { add(id, o); add(o, id); }
+    for (const [id, s] of v.rooms) for (const o of s) if (o >= 0) { add(id, o); add(o, id); }
     const visibility = {};
     for (const id of [...lists.keys()].sort(visSort)) visibility[visName(id)] = [...lists.get(id)].sort(visSort).map(visName);
     const sets = [], index = new Map(), tiles = {};
@@ -1580,6 +1711,20 @@ export function createLevels(env) {
       g.globalAlpha = 0.33;
       for (const [c, p] of paths) { g.fillStyle = c; g.fill(p); }
       g.globalAlpha = 1;
+      // how much each tile turns on
+      if (ui.visHeat) {
+        const H = heatOf(uid);
+        if (H) {
+          const buckets = new Map();
+          for (const [k, n] of H.vals) {
+            const t = n / H.max, b = Math.min(9, Math.floor(t * 10));
+            if (!buckets.has(b)) buckets.set(b, new Path2D());
+            const [x, y] = unkey(k); buckets.get(b).rect(x, y, 1, 1);
+          }
+          for (const [b, p] of buckets) { g.fillStyle = `hsla(${120 - b * 13}, 90%, 50%, .55)`; g.fill(p); }
+          if (s >= 30) for (const [k, n] of H.vals) { const [x, y] = unkey(k); text(g, s, String(Math.round(n)), x + 0.5, y + 0.5, '#fff', 0.2); }
+        }
+      }
       // checking: everything the tile under the cursor (or the clicked one) doesn't list is hidden, the area
       // its eye points see is lit
       const vt = ui.visCheck ? (ui.visLock || (hover && hover.uid === uid ? hover : null)) : null;
@@ -1940,7 +2085,7 @@ export function createLevels(env) {
     for (const uid of Object.keys(j.grids || {})) {
       const g = j.grids[uid];
       if (!g.visibility) continue;
-      const num = (n) => n === 'outside' ? 0 : +n;
+      const num = (n) => n === 'outside' ? 0 : n === 'space' ? -2 : +n;
       const v = { sig: visSig(uid), rooms: new Map(), tiles: new Map() };
       for (const [id, list] of Object.entries(g.visibility)) if (id !== 'outside') v.rooms.set(num(id), new Set(list.map(num)));
       const tv = g.tile_visibility;
@@ -2003,7 +2148,7 @@ export function createLevels(env) {
     const uids = gridUids().filter(u => roomsOf(u).list.length);
     const chosenSet = [...exportSel][0] ? [...exportSel][0][1] : null, chosen = chosenSet ? chosenSet.size : 0;
     let baked = 0, total = 0, stale = false;
-    for (const u of uids) { total += roomsOf(u).list.length; const st = visState(u); if (st.v) { baked += st.v.rooms.size; stale = stale || st.stale; } }
+    for (const u of uids) { total += roomsOf(u).list.length; const st = visState(u); if (st.v) { baked += [...st.v.rooms.keys()].filter(id => id > 0).length; stale = stale || st.stale; } }
     let selInfo = '';
     if (sr) {
       const st = visState(ui.roomSel.uid), seen = st.v && !st.stale ? st.v.rooms.get(sr.room.id) : null;
@@ -2019,6 +2164,12 @@ export function createLevels(env) {
         <button class="btn small" id="lvVisAll" ${total ? '' : 'disabled'}>Bake all ${total} rooms</button>
         <button class="btn small" id="lvVisChosen" ${chosen ? '' : 'disabled'} title="Bakes only the rooms chosen for export (blue), and their lists name only those rooms (and Outside); rooms that aren't chosen aren't mentioned">Bake the ${chosen || ''} chosen room${chosen === 1 ? '' : 's'} only</button>
         <button class="btn small" id="lvVisGrow" ${baked && !stale ? '' : 'disabled'} title="Every tile also gets the rooms the 8 tiles around it see (where those have lists); room lists take them in too. Each click grows the lists by one more tile.">Add what the 8 neighbours see</button></div>`}
+      <div class="row gap wrap"><label class="hint">Around the station <input type="number" id="lvVisMargin" min="0" max="200" value="${ui.visMargin}" style="width:4em"> tiles,</label>
+        <label class="hint">eye points there <select id="lvVisOuterN">${[1, 3, 5, 9].map(n => `<option value="${n}" ${ui.visOuterN === n ? 'selected' : ''}>${n}×${n}</option>`).join('')}</select></label></div>
+      <p class="hint">“Bake all” and “Bake the chosen rooms only” also look from every tile up to that many tiles around the station (Outside, ship parking and so on), so every tile gets a list. With “chosen only”, the other rooms count as space. Tiles nobody can stand on (walls) take what the tiles around them see. Seeing space adds <b>Space</b> to a tile’s list.</p>
+      <div class="row gap wrap"><button class="btn small" id="lvVisUnity" ${baked && !stale ? '' : 'disabled'}>Export visibility.json (Unity)</button>
+        <label class="hint">units <select id="lvVisScale"><option value="1" ${ui.unityScale === 1 ? 'selected' : ''}>Blender (tile = 2)</option><option value="0.75" ${ui.unityScale === 0.75 ? 'selected' : ''}>×0.75, metres (tile = 1.5)</option></select></label></div>
+      <label class="row tglbtn"><input type="checkbox" id="lvVisHeat" ${ui.visHeat ? 'checked' : ''}> Show how much each tile turns on (tiles of every room in its list)</label>
       ${selInfo}
       <label class="row tglbtn"><input type="checkbox" id="lvVisCheck" ${ui.visCheck ? 'checked' : ''}> Check what each tile sees</label>
       ${ui.visCheck ? `<p class="hint">Point at a tile (click to hold it): rooms not in its list are hidden, and the view from the cursor (or the held tile’s centre) is lit yellow, following the mouse.</p><div id="lvVisList"></div>` : ''}`;
@@ -2174,9 +2325,14 @@ export function createLevels(env) {
     const vck = p.querySelector('#lvVisCheck'); if (vck) vck.onchange = (e) => { ui.visCheck = e.target.checked; ui.visLock = null; renderPane(); env.redraw(); };
     if (ui.visCheck) renderVisList();
     const v1 = p.querySelector('#lvVisOne'); if (v1) v1.onclick = () => { const sr = selRoom(); if (sr) bakeRooms(ui.roomSel.uid, [sr.room.id]); };
-    const vch = p.querySelector('#lvVisChosen'); if (vch) vch.onclick = () => { const [u, set] = [...exportSel][0] || []; if (set && set.size) bakeRooms(u, [...set], new Set(set)); };
+    const vch = p.querySelector('#lvVisChosen'); if (vch) vch.onclick = () => { const [u, set] = [...exportSel][0] || []; if (set && set.size) bakeRooms(u, [...set], new Set(set), true); };
     const vg = p.querySelector('#lvVisGrow'); if (vg) vg.onclick = growVis;
-    const va = p.querySelector('#lvVisAll'); if (va) va.onclick = () => { for (const u of gridUids()) { const R = roomsOf(u); if (R.list.length) { bakeRooms(u, R.list.map(r => r.id)); break; } } };
+    const vm = p.querySelector('#lvVisMargin'); if (vm) vm.onchange = (e) => { ui.visMargin = Math.max(0, Math.min(200, +e.target.value | 0)); };
+    const vo = p.querySelector('#lvVisOuterN'); if (vo) vo.onchange = (e) => { ui.visOuterN = +e.target.value; };
+    const vs = p.querySelector('#lvVisScale'); if (vs) vs.onchange = (e) => { ui.unityScale = +e.target.value; };
+    const vu = p.querySelector('#lvVisUnity'); if (vu) vu.onclick = exportUnityVis;
+    const vh = p.querySelector('#lvVisHeat'); if (vh) vh.onchange = (e) => { ui.visHeat = e.target.checked; env.redraw(); };
+    const va = p.querySelector('#lvVisAll'); if (va) va.onclick = () => { for (const u of gridUids()) { const R = roomsOf(u); if (R.list.length) { bakeRooms(u, R.list.map(r => r.id), null, true); break; } } };
     const vc = p.querySelector('#lvVisCancel'); if (vc) vc.onclick = cancelBake;
     p.querySelectorAll('.lvroom').forEach(b => b.onclick = () => {
       const uid = b.dataset.g, r = roomsOf(uid).byId.get(+b.dataset.r);
