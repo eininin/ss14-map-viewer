@@ -1342,8 +1342,10 @@ export function createLevels(env) {
     if (!env.getScene()) return;
     const R = roomsOf(uid), sig = visSig(uid);
     let v = vis.get(uid);
-    if (!v || v.sig !== sig) { v = { sig, rooms: new Map(), tiles: new Map() }; vis.set(uid, v); }
+    // "Bake all" and "Bake the chosen rooms only" start from nothing; a one-room bake keeps the other rooms
+    if (!v || v.sig !== sig || withMargin) { v = { sig, rooms: new Map(), tiles: new Map() }; vis.set(uid, v); }
     if (!v.stats) v.stats = new Map();
+    heatOf.c = null; liveCache = null;
     if (v.raw) { v.tiles = cloneMap(v.raw); v.rooms = cloneMap(v.roomsRaw); }
     if (only) {
       // nothing about the rooms that aren't chosen: their lists and their tiles' lists go
@@ -1382,6 +1384,8 @@ export function createLevels(env) {
       v.tiles.delete(k); v.stats.delete(k);
     } }
     v.only = only ? [...only] : null; v.margin = margin;
+    // walls (nobody looks from them) get their lists straight away: their room(s) and what touches them
+    { const walls = sightBlockTiles(uid); for (const id of fresh) { const r = R.byId.get(id); if (r) for (const k of r.tiles) if (walls.has(k)) v.tiles.set(k, baseSet(R, k, only)); } }
     let finished = 0, lastPaint = 0;
     const finish = () => {
       workers.forEach(w => w.terminate());
@@ -1422,6 +1426,19 @@ export function createLevels(env) {
   }
   // every room tile gets a list: tiles nobody stood on (walls) take what the 8 tiles around them see, and
   // every tile's list holds its own room(s)
+  // what every tile must list: the room(s) it's in, and the rooms that touch it directly, i.e. the parts of
+  // the 8 tiles around it within half a tile (their quarters next to it). Nothing more from the neighbours.
+  const TOUCH_Q = [[1, 0, [0, 2]], [-1, 0, [1, 3]], [0, 1, [0, 1]], [0, -1, [2, 3]], [1, 1, [0]], [-1, 1, [1]], [1, -1, [2]], [-1, -1, [3]]];
+  function baseSet(R, k, only) {
+    const ok = (id) => id != null && (!only || only.has(id)), set = new Set();
+    for (let si = 0; si < 8; si++) { const id = R.roomAt(k, si); if (ok(id)) set.add(id); }
+    const [x, y] = unkey(k);
+    for (const [dx, dy, qs] of TOUCH_Q) {
+      const nk = key(x + dx, y + dy);
+      for (const qi of qs) for (const si of QS[qi]) { const id = R.roomAt(nk, si); if (ok(id)) set.add(id); }
+    }
+    return set;
+  }
   function fillMissing(uid, v, only) {
     const R = roomsOf(uid), ok = (id) => id != null && (!only || only.has(id));
     const roomTiles = [];
@@ -1441,7 +1458,8 @@ export function createLevels(env) {
       }
       if (!left) break;
     }
-    for (const [k, ids] of roomTiles) { const set = v.tiles.get(k) || new Set(); for (const id of ids) set.add(id); v.tiles.set(k, set); }
+    for (const [k] of roomTiles) { const set = v.tiles.get(k) || new Set(); for (const id of baseSet(R, k, only)) set.add(id); v.tiles.set(k, set); }
+    for (const [k, set] of v.tiles) for (const id of baseSet(R, k, only)) set.add(id);     // the tiles around the station too
     // room lists take in their tiles' lists
     for (const [id, rs] of v.rooms) {
       const room = R.byId.get(id);
@@ -1800,7 +1818,14 @@ export function createLevels(env) {
         }
         // space tiles in black, to read the tile data against
         if (ui.spaceBlack) {
-          const mapT = tilesOf(uid), st = visState(uid), p = new Path2D();
+          const st = visState(uid), p = new Path2D();
+          let mapT = tilesOf(uid);
+          if (st.v && st.v.only) {
+            // the parts of the station that weren't chosen for the bake count as space
+            const only = new Set(st.v.only), R2 = roomsOf(uid), keepT = new Set();
+            for (const k of mapT) for (let si = 0; si < 8; si++) { const id = R2.roomAt(k, si); if (id != null && only.has(id)) { keepT.add(k); break; } }
+            mapT = keepT;
+          }
           let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
           const keys = st.v ? st.v.tiles.keys() : mapT;
           for (const k of keys) { const [x, y] = unkey(k); if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y; }
