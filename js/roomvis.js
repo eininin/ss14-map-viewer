@@ -11,8 +11,19 @@
 // grid: { w, h, block: Uint8Array(w*h), owner: Int32Array(w*h) }  (cell = half a tile; owner 0 = outside)
 // eyes: Float64Array of x, y pairs in cell units
 // returns the set of room ids seen (0 = outside)
-export function seenFrom(grid, eyes, seen = new Set(), onEye, cells) {
+// stats (optional): { stamp: Int32Array(w*h), cur, all, room, max2 } counts the distinct cells seen (all and
+// those in a room) and the longest sight line (squared, in cells) for one tile; set cur to a new number per tile
+export function seenFrom(grid, eyes, seen = new Set(), onEye, cells, stats) {
   const { w, h, block, owner } = grid;
+  let mark = null;
+  if (cells || stats) mark = (c, ex, ey) => {
+    if (cells) cells[c] = 1;
+    if (stats) {
+      const dx = (c % w) + 0.5 - ex, dy = Math.floor(c / w) + 0.5 - ey, d2 = dx * dx + dy * dy;
+      if (d2 > stats.max2) stats.max2 = d2;
+      if (stats.stamp[c] !== stats.cur) { stats.stamp[c] = stats.cur; stats.all++; if (owner[c] > 0) stats.room++; }
+    }
+  };
   for (let e = 0; e < eyes.length; e += 2) {
     const px = eyes[e], py = eyes[e + 1];
     const own = owner[Math.floor(py) * w + Math.floor(px)];
@@ -20,16 +31,16 @@ export function seenFrom(grid, eyes, seen = new Set(), onEye, cells) {
     const own2 = grid.owner2 ? grid.owner2[Math.floor(py) * w + Math.floor(px)] : -1;
     if (own2 > 0) seen.add(own2);
     if (grid.space && grid.space[Math.floor(py) * w + Math.floor(px)]) seen.add(-2);
-    if (cells) cells[Math.floor(py) * w + Math.floor(px)] = 1;
+    if (mark) mark(Math.floor(py) * w + Math.floor(px), px, py);
     const local = onEye ? new Set() : seen;
-    for (let q = 0; q < 4; q++) cone(grid, px, py, q, local, cells);
+    for (let q = 0; q < 4; q++) cone(grid, px, py, q, local, mark, stats);
     if (onEye) { for (const v of local) seen.add(v); onEye(e / 2, local); }
   }
   return seen;
 }
 
 // one 90° cone (q: 0 north, 1 east, 2 south, 3 west), rows outward from the eye
-function cone(grid, px, py, q, seen, cells) {
+function cone(grid, px, py, q, seen, mark, stats) {
   const { w, h, block, owner } = grid;
   // turn the cone to "north": v outward from the eye, u across. North: x = u, y = v; east: x = v, y = u;
   // south: x = u, y = h - v; west: x = w - v, y = u (continuous; cells mirror accordingly)
@@ -46,7 +57,11 @@ function cone(grid, px, py, q, seen, cells) {
   const v0 = Math.floor(V);
   for (let j = 1; open.length; j++) {
     const v = v0 + j;
-    if (v >= vMax) { seen.add(0); seen.add(-2); return; }   // still open past the grid: sight goes out into space
+    if (v >= vMax) {                          // still open past the grid: sight goes out into space
+      seen.add(0); seen.add(-2);
+      if (stats) { const d = v - V; if (d * d > stats.max2) stats.max2 = d * d; stats.escape = true; }
+      return;
+    }
     const near = v - V, far = near + 1;
     let blocks = null, lastU = -Infinity;
     // only the cells under the open slopes
@@ -68,7 +83,7 @@ function cone(grid, px, py, q, seen, cells) {
         // a wall stops the ray, but the part of it that's hit is seen (and so is the room it belongs to)
         seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]);
         if (grid.space && grid.space[c]) seen.add(-2);        // space seen (for "Space" in the lists)
-        if (cells) cells[c] = 1;
+        if (mark) mark(c, px, py);
         if (block[c]) (blocks || (blocks = [])).push(s0, s1);
       }
       if (uHi > lastU) lastU = uHi;
