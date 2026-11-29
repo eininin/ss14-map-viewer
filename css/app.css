@@ -519,3 +519,8 @@ label.dimmed { opacity: .45; }
 .lvvis { display: inline-flex; align-items: center; gap: 4px; background: #20252b; border: 1px solid #2c333b; border-radius: 4px; padding: 2px 6px; font-size: 12px; }
 .lvvis i { width: 10px; height: 10px; border-radius: 2px; }
 .lvlayers { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0 2px; font-size: 12px; }
+.lvwrow { display: flex; gap: 3px; align-items: stretch; }
+.lvwrow .lvw { flex: 1; }
+.lvw.ok { opacity: .6; }
+.lvok { background: #20252b; border: 1px solid #2c333b; color: #9fe2a7; border-radius: 4px; padding: 0 7px; cursor: pointer; font-size: 12px; }
+.lvok:hover { background: #2a3139; }

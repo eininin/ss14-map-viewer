@@ -106,7 +106,7 @@ export function protoKind(name) {
   const n = String(name || '').toLowerCase();
   if (/floor|lattice|plating|catwalk|carpet/.test(n)) return null;            // a floor item
   if (n.includes('windoor') || n.includes('directional')) return 'thin';      // sits on an edge, doesn't close the tile
-  if (/airlock|blastdoor|firelock|gaslock|wooddoor|plasticflaps|flaps/.test(n)) return 'door';
+  if (/airlock|blastdoor|firelock|gaslock|wooddoor|secretdoor|plasticflaps|flaps/.test(n)) return 'door';   // secret walls are doors
   if (/window|grille|shutters|tinted/.test(n)) return 'window';
   if (n.includes('wall')) return 'wall';
   return null;
@@ -132,8 +132,9 @@ class GridLevels {
     this.spaceTiles = new Set();    // "x,y" tiles with no floor (space, lattice) added to rooms by hand
     this.noHull = new Set();        // "x,y#q" anchors of rooms that aren't part of the hull
     this.dots = new Set();          // "X,Y" half-tile lattice points marked by the dot tool, not joined yet
+    this.intentional = new Set();   // keys of "check this" warnings the user marked as intentional
   }
-  get empty() { return !this.floor.size && !this.roof.size && !this.cuts.size && !this.edges.size && !this.stairs.size && !this.cutLevels.size && !this.stairLevels.size && !this.roomNames.size && !this.spaceTiles.size && !this.noHull.size && !this.dots.size; }
+  get empty() { return !this.floor.size && !this.roof.size && !this.cuts.size && !this.edges.size && !this.stairs.size && !this.cutLevels.size && !this.stairLevels.size && !this.roomNames.size && !this.spaceTiles.size && !this.noHull.size && !this.dots.size && !this.intentional.size; }
 }
 // an edge is stored once, as E or N of a tile
 function edgeKey(x, y, side) {
@@ -157,7 +158,7 @@ export class LevelsDoc {
     const out = {};
     for (const [uid, d] of this.grids) {
       if (d.empty) continue;
-      out[uid] = { floor: [...d.floor], roof: [...d.roof], cuts: [...d.cuts], edges: [...d.edges], stairs: [...d.stairs], cutLevels: [...d.cutLevels], stairLevels: [...d.stairLevels], subCuts: [...d.subCuts], subEdges: [...d.subEdges], roomNames: [...d.roomNames], spaceTiles: [...d.spaceTiles], noHull: [...d.noHull], dots: [...d.dots] };
+      out[uid] = { floor: [...d.floor], roof: [...d.roof], cuts: [...d.cuts], edges: [...d.edges], stairs: [...d.stairs], cutLevels: [...d.cutLevels], stairLevels: [...d.stairLevels], subCuts: [...d.subCuts], subEdges: [...d.subEdges], roomNames: [...d.roomNames], spaceTiles: [...d.spaceTiles], noHull: [...d.noHull], dots: [...d.dots], intentional: [...d.intentional] };
     }
     return { v: 2, grids: out };
   }
@@ -173,7 +174,7 @@ export class LevelsDoc {
       d.cutLevels = new Map(s.cutLevels || []); d.stairLevels = new Map(s.stairLevels || []);
       d.subCuts = new Set(s.subCuts || []); d.subEdges = new Set(s.subEdges || []);
       d.roomNames = new Map(s.roomNames || []);
-      d.spaceTiles = new Set(s.spaceTiles || []); d.noHull = new Set(s.noHull || []); d.dots = new Set(s.dots || []);
+      d.spaceTiles = new Set(s.spaceTiles || []); d.noHull = new Set(s.noHull || []); d.dots = new Set(s.dots || []); d.intentional = new Set(s.intentional || []);
     }
   }
   snapshot() {
@@ -224,6 +225,7 @@ export class LevelsDoc {
       grids[uid] = { floor, roof, cuts, edges, stairs };
       if (Object.keys(subcuts).length) grids[uid].subcuts = subcuts;
       if (Object.keys(cutDiag).length) grids[uid].cut_diagonals = cutDiag;
+      if (d.intentional.size) grids[uid].intentional = [...d.intentional].sort();   // viewer only: checks marked intentional
       if (Object.keys(subDiag).length) grids[uid].subcut_diagonals = subDiag;
       if (Object.keys(cutLevels).length) grids[uid].cut_levels = cutLevels;
       if (Object.keys(stairLevels).length) grids[uid].stair_levels = stairLevels;
@@ -288,6 +290,7 @@ export class LevelsDoc {
         if (i >= 0) { d.edges.add(ek + '#' + i); if (e.sub) d.subEdges.add(ek + '#' + i); }
       }
       for (const [k, v] of Object.entries(s.stairs || {})) if (DIRS[v]) d.stairs.set(k, v);
+      for (const k of (s.intentional || [])) d.intentional.add(String(k));
       // room names: anchored to the first tile (or part of a tile) of that room id
       for (const [id, name] of Object.entries(s.room_names || {})) {
         if (!String(name || '').trim()) continue;
@@ -353,7 +356,8 @@ export function analyse(d, tiles, bounds = new Map()) {
   };
   const isVal = (v) => v && typeof v === 'object';
   const warnings = [];
-  const warn = (kind, x, y, msg) => warnings.push({ kind, x, y, msg });
+  const warn = (kind, x, y, msg, key) => warnings.push({ kind, x, y, msg, key });
+  const isWallK = (k) => bounds.get(k) === 'wall';
 
   // cut tiles: regions of slices, hand-set values, then the rest from the side neighbours (solved together)
   const regionsOf = new Map(), cutQ = new Map(), manual = new Map();
@@ -462,7 +466,7 @@ export function analyse(d, tiles, bounds = new Map()) {
       const ek = edgeKey(x, y, side), halves = edgeHalves.get(ek) || [false, false], anyCut = halves[0] || halves[1];
       const pairs = EDGE_S[side];
       const mx = x + 0.5 + dx / 2, my = y + 0.5 + dy / 2;
-      let floorErr = null, roofErr = null, sameFloor = true, any = false;
+      let floorErr = null, roofErr = null, sameFloor = true, any = false, drop = null;
       for (let pi = 0; pi < 2; pi++) {
         const [qa, qb] = pairs[pi];
         const a = slice(x, y, qa), b = slice(bx, by, qb);
@@ -476,7 +480,9 @@ export function analyse(d, tiles, bounds = new Map()) {
         if (ceilDiff && !halves[pi]) { roofErr = roofErr || [a.f + a.r, b.f + b.r]; continue; }
         stubPair(a, b, sa, sb, half);
         tooBig(a, b, mx, my);
+        if (a.f !== b.f && !isWallK(key(x, y)) && !isWallK(key(bx, by))) drop = drop || [a.f, b.f];
       }
+      if (drop) warn('check', mx, my, `Drop: floors ${fmt(drop[0])} and ${fmt(drop[1])} meet at an edge cut (not at a wall)`, 'drop:' + ek);
       if (floorErr) { errEdges.add(ek); warn('error', mx, my, `Floor ${fmt(floorErr[0])} and ${fmt(floorErr[1])} touch with no cut between them`); }
       else if (roofErr) { errEdges.add(ek); warn('error', mx, my, `Ceilings at ${fmt(roofErr[0])} and ${fmt(roofErr[1])} (floor + roof) touch with no cut between them`); }
       const subOnly = [0, 1].every(pi => !halves[pi] || d.subEdges.has(ek + '#' + pi));
@@ -488,8 +494,22 @@ export function analyse(d, tiles, bounds = new Map()) {
   const ARM_END = { n: [0.5, 1], s: [0.5, 0], w: [0, 0.5], e: [1, 0.5], 1: [1, 1], 2: [0, 1], 3: [0, 0], 4: [1, 0] };
   for (const [k, arms] of d.cuts) {
     const [x, y] = unkey(k);
+    if (d.stairs.has(k)) warn('check', x + 0.5, y + 0.5, 'A cut goes through the middle of these stairs', 'stair-cut:' + k);
     if (d.stairs.has(k) || roomOnly(k)) { for (const a of arms) { const [ex, ey] = ARM_END[a]; cutLines.push([x + 0.5, y + 0.5, x + ex, y + ey, d.subCuts.has(k)]); } continue; }
     const q = cutQ.get(k);
+    const fl = new Set(q.filter(isVal).map(v => v.f));
+    if (bounds.get(k) === 'window' && fl.size > 1) warn('error', x + 0.5, y + 0.5, `A window on two floor heights (${[...fl].sort((p2, q2) => p2 - q2).map(fmt).join(' and ')})`);
+    if (fl.size > 1 && !isWallK(k)) warn('check', x + 0.5, y + 0.5, `Drop: floors ${[...fl].sort((p2, q2) => p2 - q2).map(fmt).join(' and ')} inside this cut tile (not a wall)`, 'drop:' + k);
+    if (isWallK(k)) {
+      // a wall face (a side that touches a floor tile) cut into two heights: its texture would be moved out of
+      // line on one wall. A split at a corner is fine.
+      for (const side of ['N', 'E', 'S', 'W']) {
+        const [dx, dy] = DIRS[side], nk = key(x + dx, y + dy);
+        if (!tiles.has(nk) || bounds.has(nk)) continue;
+        const [s1, s2] = SIDE_S[side].map(i => q[i]);
+        if (isVal(s1) && isVal(s2) && s1.f !== s2.f) warn('check', x + 0.5 + dx * 0.4, y + 0.5 + dy * 0.4, `A wall face is cut into two heights (${fmt(Math.min(s1.f, s2.f))} and ${fmt(Math.max(s1.f, s2.f))}): its texture would shift`, 'wallface:' + k + ':' + side);
+      }
+    }
     if (arms.length === 1) warn('check', x + 0.5, y + 0.5, 'A cut line ends in the middle of this tile');
     const floors = new Set(q.filter(isVal).map(v => v.f + '|' + (v.nr ? '-' : v.f + v.r)));
     for (const a of arms) {
@@ -648,7 +668,7 @@ export function createLevels(env) {
   // env: { pane, getScene, getRenderer, gridLocal, gridWorld, setGridXf, camScale, redraw, jumpTo, toast,
   //        download, mapSource, mapKey, getArea, setTool, isActive, safeName, lsGet, lsSet }
   const doc = new LevelsDoc();
-  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, visGrow: false, tileView: 'on', spaceBlack: false,
+  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, visGrow: false, showMarked: false, tileView: 'on', spaceBlack: false,
     // what the overlay draws, each on its own
     lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
   let analysis = new Map();
@@ -711,6 +731,7 @@ export function createLevels(env) {
       if (d.empty) continue;
       const an = analyse(d, tilesOf(uid), boundsOf(uid));
       if (d.roomNames.size) an.warnings.push(...roomsOf(uid).warnings);
+      for (const w of an.warnings) w.ok = !!(w.key && d.intentional.has(w.key));
       analysis.set(uid, an);
     }
   }
@@ -2005,7 +2026,7 @@ export function createLevels(env) {
           if (p[2] === 'E') { g.moveTo(x + 1, y); g.lineTo(x + 1, y + 1); } else { g.moveTo(x, y + 1); g.lineTo(x + 1, y + 1); }
         }
         g.stroke(); g.setLineDash([]);
-        if (L.problems) for (const w of an.warnings) if (w.kind === 'check') {
+        if (L.problems) for (const w of an.warnings) if (w.kind === 'check' && !w.ok) {
           g.beginPath(); g.arc(w.x, w.y, Math.max(4, s * 0.12) / s, 0, Math.PI * 2);
           g.strokeStyle = '#ffa53b'; g.lineWidth = 2 / s; g.stroke();
         }
@@ -2329,10 +2350,13 @@ export function createLevels(env) {
   function renderPane() {
     const p = env.pane;
     if (!p) return;
-    const all = [];
+    let all = [];
     for (const [uid, a] of analysis) for (const w of a.warnings) all.push({ ...w, uid });
     all.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'error' ? -1 : 1));
+    const marked = all.filter(w => w.ok);
+    all = all.filter(w => !w.ok);
     const errors = all.filter(w => w.kind === 'error').length, checks = all.length - errors;
+    const listed = ui.showMarked ? [...all, ...marked] : all;
     let nf = 0, nr = 0, cuts = 0, edges = 0, stairs = 0, set = 0, sset = 0, air = 0;
     for (const d of doc.grids.values()) { nf += d.floor.size; nr += d.roof.size; cuts += d.cuts.size; edges += halvesOf(d.edges).size; stairs += d.stairs.size; set += d.cutLevels.size; sset += d.stairLevels.size; }
     for (const a of analysis.values()) air += a.stairInfo.filter(i => i.airlock).length;
@@ -2404,7 +2428,8 @@ export function createLevels(env) {
       </div>
       <p class="hint">Stairs: 1 level small, 2 steep, 3–4 a ladder. Walls, windows and doors have a floor; ceilings go on floors only (unless overridden). Floors and ceilings (floor + roof) may only change across a cut, main or sub.</p>
       <h4>Warnings <span class="lvcount">${errors} error${errors === 1 ? '' : 's'}, ${checks} to check</span></h4>
-      <div class="lvwarn">${all.length ? all.slice(0, 300).map((w, i) => `<button class="lvw ${w.kind}" data-i="${i}">${w.kind === 'check' ? 'Check: ' : ''}${esc(w.msg)} <small>(${Math.floor(w.x)}, ${Math.floor(w.y)})</small></button>`).join('') + (all.length > 300 ? `<p class="hint">…and ${all.length - 300} more</p>` : '') : '<p class="hint">None.</p>'}</div>
+      ${marked.length ? `<label class="row tglbtn"><input type="checkbox" id="lvShowMarked" ${ui.showMarked ? 'checked' : ''}> Show the ${marked.length} marked intentional</label>` : ''}
+      <div class="lvwarn">${listed.length ? listed.slice(0, 300).map((w, i) => `<div class="lvwrow"><button class="lvw ${w.kind}${w.ok ? ' ok' : ''}" data-i="${i}">${w.ok ? 'Intentional: ' : w.kind === 'check' ? 'Check: ' : ''}${esc(w.msg)} <small>(${Math.floor(w.x)}, ${Math.floor(w.y)})</small></button>${w.key && w.kind === 'check' ? `<button class="lvok" data-i="${i}" title="${w.ok ? 'Not intentional after all: list it again' : 'Mark as intentional: hide it from the list and the map'}">${w.ok ? '↺' : '✓'}</button>` : ''}</div>`).join('') + (listed.length > 300 ? `<p class="hint">…and ${listed.length - 300} more</p>` : '') : '<p class="hint">None.</p>'}</div>
       <h4>File</h4>
       <p class="hint">${nf} floor and ${nr} roof tiles assigned, ${cuts} cut tiles (${set} with parts set by hand), ${edges} edge cuts, ${stairs} stairs${sset ? ` (${sset} with a set bottom step)` : ''}${air ? `, ${air} in an airlock` : ''}.</p>
       <div class="row gap wrap">
@@ -2428,7 +2453,14 @@ export function createLevels(env) {
     p.querySelectorAll('.lvlv').forEach(b => b.onclick = () => { if (b.dataset.v === 'clear') ui.clearLv = true; else { ui.clearLv = false; ui.level = +b.dataset.v; } if (ui.mode !== 'paint' && ui.mode !== 'fill' && ui.mode !== 'rooms') ui.mode = 'paint'; env.setTool('levels'); renderPane(); });
     p.querySelectorAll('.lvbrush').forEach(b => b.onclick = () => { ui.brush = +b.dataset.b; renderPane(); });
     p.querySelector('#lvArea').onclick = applyToArea;
-    p.querySelectorAll('.lvw').forEach(b => b.onclick = () => { const w = all[+b.dataset.i]; env.jumpTo(w.uid, w.x, w.y); });
+    p.querySelectorAll('.lvw').forEach(b => b.onclick = () => { const w = listed[+b.dataset.i]; env.jumpTo(w.uid, w.x, w.y); });
+    p.querySelectorAll('.lvok').forEach(b => b.onclick = () => {
+      const w = listed[+b.dataset.i], d = doc.g(w.uid);
+      doc.snapshot();
+      if (d.intentional.has(w.key)) d.intentional.delete(w.key); else d.intentional.add(w.key);
+      changed();
+    });
+    const sm = p.querySelector('#lvShowMarked'); if (sm) sm.onchange = (e) => { ui.showMarked = e.target.checked; renderPane(); };
     p.querySelector('#lvSave').onclick = save;
     const fi = p.querySelector('#lvFile');
     p.querySelector('#lvOpen').onclick = () => fi.click();
