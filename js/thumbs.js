@@ -42,7 +42,7 @@ function gridWorld(xf, lx, ly) {
 
 // returns { big, small } as data URLs (WebP with transparency) plus the size in tiles
 export async function render(text, opts = {}) {
-  const big = opts.big || 800, small = opts.small || 200, maxPx = opts.maxPx || 32;
+  const big = opts.big || 1600, small = opts.small || 256, maxPx = opts.maxPx || 32;
   const model = parseMap(text, jsyaml);
   const scene = buildScene(model, T.db, {});
   const store = T.store;
@@ -83,7 +83,12 @@ export async function render(text, opts = {}) {
   }
   if (!isFinite(x0)) throw new Error('nothing to draw');
   const wT = x1 - x0, hT = y1 - y0;
-  const P = Math.min(maxPx, big / Math.max(wT, hT));          // pixels per tile in the large image
+  // pixels per tile in the large image: the sprites' 32 halved as often as needed to fit (32, 16, 8, 4 ...),
+  // so every sprite pixel maps onto whole image pixels and the downscale stays sharp, not smeared
+  const fit = big / Math.max(wT, hT);
+  let P = maxPx;
+  while (P > fit && P > 1) P /= 2;
+  if (P > fit) P = fit;
   const W = Math.max(1, Math.round(wT * P)), H = Math.max(1, Math.round(hT * P));
   const cv = document.createElement('canvas');
   cv.width = W; cv.height = H;
@@ -123,7 +128,7 @@ export async function render(text, opts = {}) {
   sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
   sg.drawImage(src, 0, 0, sm.width, sm.height);
   return {
-    big: cv.toDataURL('image/webp', 0.86), small: sm.toDataURL('image/webp', 0.86),
+    big: cv.toDataURL('image/webp', 0.92), small: sm.toDataURL('image/webp', 0.92),
     w: W, h: H, sw: sm.width, sh: sm.height, tilesW: Math.round(wT), tilesH: Math.round(hT), missing,
   };
 }

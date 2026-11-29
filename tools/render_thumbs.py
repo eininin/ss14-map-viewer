@@ -4,8 +4,8 @@
 usage: render_thumbs.py --src <dir with <server>/Resources/Maps> [--forks a,b] [--limit N]
 
 For every station / shuttle in db/maps-<server>.json this writes
-  thumbs/<server>/<path>.webp      small preview (~200 px), transparent
-  thumbs/<server>/<path>.lg.webp   hover preview (~800 px), transparent
+  thumbs/<server>/<path>.webp      small preview (~256 px), transparent
+  thumbs/<server>/<path>.lg.webp   hover preview (up to 1600 px, whole pixels per sprite pixel), transparent
   thumbs/<server>/index.json       { map path: {h: file hash, w, h, sw, sh} }
 Maps whose file did not change since the last run are skipped. It serves this repo on a
 local port and drives thumbs.html in headless Chromium, so the previews are drawn by the
@@ -44,8 +44,8 @@ def main():
     ap.add_argument("--src", required=True)
     ap.add_argument("--forks", default="")
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--big", type=int, default=800)
-    ap.add_argument("--small", type=int, default=200)
+    ap.add_argument("--big", type=int, default=1600)
+    ap.add_argument("--small", type=int, default=256)
     a = ap.parse_args()
     port = serve()
     sources = json.load(open(os.path.join(ROOT, "sources.json")))["sources"]

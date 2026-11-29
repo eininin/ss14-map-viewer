@@ -319,7 +319,7 @@ label.dimmed { opacity: .45; }
 .blist.bg-panel .bthumb, .thumbpop.bg-panel { background: #20262f; }
 .blist.bg-none .bthumb, .thumbpop.bg-none { background: transparent; }
 .thumbpop { position: fixed; z-index: 80; pointer-events: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px; box-shadow: 0 14px 40px #000c; }
-.thumbpop img { display: block; max-width: min(800px, 62vw); max-height: min(800px, 78vh); }
+.thumbpop img { display: block; max-width: min(1600px, 70vw); max-height: min(1600px, 85vh); }
 .thumbpop .tpcap { display: flex; gap: 10px; align-items: baseline; padding: 6px 2px 0; font-size: 12.5px; color: #cdd5e2; }
 .thumbpop .tpcap span { font: 11px var(--mono); color: #8792a6; }
 
