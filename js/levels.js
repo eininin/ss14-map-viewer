@@ -648,7 +648,7 @@ export function createLevels(env) {
   // env: { pane, getScene, getRenderer, gridLocal, gridWorld, setGridXf, camScale, redraw, jumpTo, toast,
   //        download, mapSource, mapKey, getArea, setTool, isActive, safeName, lsGet, lsSet }
   const doc = new LevelsDoc();
-  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, tileView: 'on', spaceBlack: false,
+  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, tileView: 'on', spaceBlack: false,
     // what the overlay draws, each on its own
     lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
   let analysis = new Map();
@@ -1158,7 +1158,9 @@ export function createLevels(env) {
   // ---- room visibility: which rooms each room (and each tile) can see, baked on demand
   // vis: uid -> { sig, rooms: Map id -> Set(ids, 0 = outside), tiles: Map "x,y" -> Set }
   const vis = new Map();
-  const VIS_N = 9, VIS_INSET = 0.02;
+  const VIS_N = 9;
+  // how far from the tile's edges the eye points stay (0.02 = almost to the corners; bigger = closer to the centre)
+  const visInset = () => Math.max(0.01, Math.min(0.45, +ui.visInset || 0.02));
   let bake = null;                               // { worker, uid, total, done }
   // what blocks sight for visibility: walls only (not shutters, bookcases or other occluders; doors never)
   const sightBlockTiles = (uid) => sceneCache('o|' + uid, () => {
@@ -1246,7 +1248,7 @@ export function createLevels(env) {
     for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
       if (blocks.has(key(x + dx, y + dy))) continue;
       for (let i = 0; i < VIS_N; i++) {
-        const t = VIS_INSET + (1 - 2 * VIS_INSET) * i / (VIS_N - 1);
+        const t = visInset() + (1 - 2 * visInset()) * i / (VIS_N - 1);
         const fx = dx ? (dx > 0 ? 1 + STRIP : -STRIP) : t, fy = dy ? (dy > 0 ? 1 + STRIP : -STRIP) : t;
         out.push((x - x0 + fx) * 2, (y - y0 + fy) * 2);
       }
@@ -1257,7 +1259,7 @@ export function createLevels(env) {
     const blocks = sightBlockTiles(uid), tiles = [];
     for (const k of room.tiles) {
       if (blocks.has(k)) continue;
-      const [x, y] = unkey(k), pts = tileEyes(x - x0, y - y0, VIS_N, VIS_INSET, []);
+      const [x, y] = unkey(k), pts = tileEyes(x - x0, y - y0, VIS_N, visInset(), []);
       if (ui.visRefined) stripEyes(uid, x, y, x0, y0, pts);
       let eyes = pts;
       if (R.partRoom.has(k)) {
@@ -1285,7 +1287,7 @@ export function createLevels(env) {
     if (liveCache && liveCache.k === ck) return liveCache;
     const G = visGridCached(uid), R = roomsOf(uid), k = key(x, y);
     const cells = new Uint8Array(G.grid.w * G.grid.h), seen = new Set();
-    if (!sightBlockTiles(uid).has(k)) seenFrom(G.grid, Float64Array.from(tileEyes(x - G.x0, y - G.y0, VIS_N, VIS_INSET, [])), seen, null, cells);
+    if (!sightBlockTiles(uid).has(k)) seenFrom(G.grid, Float64Array.from(tileEyes(x - G.x0, y - G.y0, VIS_N, visInset(), [])), seen, null, cells);
     const own = new Set([0, 1, 2, 3, 4, 5, 6, 7].map(si => R.roomAt(k, si)).filter(v => v != null));
     for (const o of own) seen.add(o);
     // the seen cells as one path, in tile units
@@ -1355,7 +1357,7 @@ export function createLevels(env) {
     // the tiles around the station (and, with only, the rooms that aren't chosen): Outside, fewer eye points
     if (margin) {
       const n = Math.max(1, Math.min(9, ui.visOuterN | 0)), out = { room: 0, tiles: [] };
-      for (const [x, y] of marginTiles(uid, G, margin, only)) out.tiles.push([x, y, Float64Array.from(tileEyes(x - x0, y - y0, n, VIS_INSET, []))]);
+      for (const [x, y] of marginTiles(uid, G, margin, only)) out.tiles.push([x, y, Float64Array.from(tileEyes(x - x0, y - y0, n, visInset(), []))]);
       if (out.tiles.length) jobs.push(out);
     }
     if (!jobs.length) { env.toast('Nothing to bake: those rooms have no tiles to stand on', true); return; }
@@ -2227,6 +2229,7 @@ export function createLevels(env) {
         <button class="btn small" id="lvVisGrow" ${baked && !stale ? '' : 'disabled'} title="Every tile also gets the rooms the 8 tiles around it see (where those have lists); room lists take them in too. Each click grows the lists by one more tile.">Add what the 8 neighbours see</button></div>`}
       <div class="row gap wrap"><label class="hint">Around the station <input type="number" id="lvVisMargin" min="0" max="200" value="${ui.visMargin}" style="width:4em"> tiles,</label>
         <label class="hint">eye points there <select id="lvVisOuterN">${[1, 3, 5, 9].map(n => `<option value="${n}" ${ui.visOuterN === n ? 'selected' : ''}>${n}×${n}</option>`).join('')}</select></label></div>
+      <div class="row gap wrap"><label class="hint" title="How far from the tile's edges the 9×9 eye points stay. 0.02 = almost to the corners, so a tile sees nearly everything its neighbours see right at the shared edge (that's the overlap). Bigger values keep them nearer the centre: less overlap, more risk of pop-in.">Eye points from the tile edge <input type="number" id="lvVisInset" min="0.01" max="0.45" step="0.01" value="${ui.visInset}" style="width:4.5em"> tiles</label></div>
       <label class="row tglbtn" title="Besides the 9×9 eye points inside each tile, a strip of 9 more just outside every side that isn't a wall, so neighbouring tiles' views overlap a little (against pop-in)"><input type="checkbox" id="lvVisRefined" ${ui.visRefined ? 'checked' : ''}> Refined bake (strips of 9 eye points along every open side)</label>
       <label class="row tglbtn" title="Off: walls (where nobody stands) only list the rooms they're in. On: they also take what the 8 tiles around them see"><input type="checkbox" id="lvVisWallFill" ${ui.visWallFill ? 'checked' : ''}> Walls take what the 8 tiles around them see</label>
       <p class="hint">“Bake all” and “Bake the chosen rooms only” also look from every tile up to that many tiles around the station (Outside, ship parking and so on), so every tile gets a list. With “chosen only”, the other rooms count as space. Walls list only the rooms they’re in (unless the option above is on). Seeing space adds <b>Space</b> to a tile’s list.</p>
@@ -2417,6 +2420,7 @@ export function createLevels(env) {
     const vo = p.querySelector('#lvVisOuterN'); if (vo) vo.onchange = (e) => { ui.visOuterN = +e.target.value; };
     const vs = p.querySelector('#lvVisScale'); if (vs) vs.onchange = (e) => { ui.unityScale = +e.target.value; };
     const vu = p.querySelector('#lvVisUnity'); if (vu) vu.onclick = exportUnityVis;
+    const vi = p.querySelector('#lvVisInset'); if (vi) vi.onchange = (e) => { ui.visInset = Math.max(0.01, Math.min(0.45, +e.target.value || 0.02)); e.target.value = ui.visInset; renderPane(); };
     const vr = p.querySelector('#lvVisRefined'); if (vr) vr.onchange = (e) => { ui.visRefined = e.target.checked; };
     const vw = p.querySelector('#lvVisWallFill'); if (vw) vw.onchange = (e) => { ui.visWallFill = e.target.checked; };
     const tvs = p.querySelector('#lvTileView'); if (tvs) tvs.onchange = (e) => { ui.tileView = e.target.value; ui.lay.heat = true; renderPane(); env.redraw(); };
