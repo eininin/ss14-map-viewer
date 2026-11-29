@@ -1373,6 +1373,8 @@ export function createLevels(env) {
     bake.fresh = fresh;
     for (const id of fresh) v.rooms.set(id, new Set());
     for (const j of jobs) for (const [x, y] of j.tiles) { const k = key(x, y); if (!R.partRoom.has(k)) { v.tiles.delete(k); v.stats.delete(k); } }
+    // every tile of a room being baked starts afresh, walls too (they had lists from older bakes)
+    for (const id of fresh) { const r = R.byId.get(id); if (r) for (const k of r.tiles) if (!R.partRoom.has(k)) { v.tiles.delete(k); v.stats.delete(k); } }
     v.only = only ? [...only] : null; v.margin = margin;
     let finished = 0, lastPaint = 0;
     const finish = () => {
