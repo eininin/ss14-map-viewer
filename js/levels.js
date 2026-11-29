@@ -13,7 +13,7 @@
 // in half anyway, so levels may differ across them. A tile that was never painted counts as 0; a tile
 // painted 0 is "assigned" and shown in the 0 colour.
 
-import { tileEyes, seenFrom } from './roomvis.js?v=4';
+import { tileEyes, seenFrom } from './roomvis.js?v=5';
 import { eyePolygon, blockerCorners, tileKey } from './fov-view.js?v=72';
 import { exportSelection } from './exportsel.js?v=2';
 
@@ -661,9 +661,11 @@ export function createLevels(env) {
     if (!cache.map.has(k)) cache.map.set(k, make(scene));
     return cache.map.get(k);
   };
+  // the map's tiles: every floor tile, plus walls, windows and doors standing where there's no floor tile
   const tilesOf = (uid) => sceneCache('t|' + uid, (scene) => {
     const s = new Set();
     for (const t of (scene ? (scene.tiles.get(+uid) || scene.tiles.get(uid) || []) : [])) s.add(key(t.x, t.y));
+    for (const k of boundsOf(uid).keys()) s.add(k);
     return s;
   });
   // floor tiles for rooms (§1): every tile but Space, Lattice and FloorLattice
@@ -1154,12 +1156,10 @@ export function createLevels(env) {
   const vis = new Map();
   const VIS_N = 9, VIS_INSET = 0.02;
   let bake = null;                               // { worker, uid, total, done }
-  const sightBlockTiles = (uid) => sceneCache('o|' + uid, (scene) => {
+  // what blocks sight for visibility: walls only (not shutters, bookcases or other occluders; doors never)
+  const sightBlockTiles = (uid) => sceneCache('o|' + uid, () => {
     const s = new Set();
-    if (scene) for (const it of scene.items) {
-      if (it.kind !== 'ent' || String(it.grid) !== String(uid) || !it.info || !it.info.oc || it.info.door != null) continue;
-      s.add(key(it.tx != null ? it.tx : Math.floor(it.x), it.ty != null ? it.ty : Math.floor(it.y)));
-    }
+    for (const [k, kind] of boundsOf(uid)) if (kind === 'wall') s.add(k);
     return s;
   });
   // a fingerprint of the rooms and what blocks sight; a bake is stale when it changes
@@ -1301,7 +1301,7 @@ export function createLevels(env) {
     for (const j of jobs) for (const [x, y, eyes] of j.tiles) units.push([j.room, x, y, eyes]);
     const K = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1, units.length));
     const workers = [];
-    try { for (let i = 0; i < K; i++) workers.push(new Worker(new URL('./roomvis-worker.js?v=5', import.meta.url), { type: 'module' })); }
+    try { for (let i = 0; i < K; i++) workers.push(new Worker(new URL('./roomvis-worker.js?v=6', import.meta.url), { type: 'module' })); }
     catch (e) { workers.forEach(w => w.terminate()); env.toast('Could not start the visibility workers: ' + e.message, true); return; }
     const t0 = performance.now();
     bake = { workers, uid, fresh: null, rooms: jobs.length, total: units.length, done: 0, eyes: units.reduce((n, u) => n + u[3].length / 2, 0) };

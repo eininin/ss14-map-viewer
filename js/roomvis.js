@@ -4,7 +4,7 @@
 // that doesn't block sight is sampled with an N×N grid of eye points, inset slightly from the tile edges.
 // From each eye point, a permissive cast: a cell counts as seen if any ray from the point reaches any part
 // of it. Rays that leave the grid see Outside (room id 0), as do seen cells with no room. Cells that block
-// sight stop the rays and don't count as seen.
+// sight (walls) stop the rays; the wall cell that's hit is seen, nothing behind it.
 // Runs in a worker (roomvis-worker.js) or directly.
 
 // grid: { w, h, block: Uint8Array(w*h), owner: Int32Array(w*h) }  (cell = half a tile; owner 0 = outside)
@@ -63,8 +63,8 @@ function cone(grid, px, py, q, seen, cells) {
         if (!vis) continue;
         if (u < 0 || u >= uMax) { seen.add(0); continue; }
         const c = cell(u, v);
-        // walls stop sight: a wall's face doesn't count as seeing the room it belongs to
-        if (!block[c]) { seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]); }
+        // a wall stops the ray, but the part of it that's hit is seen (and so is the room it belongs to)
+        seen.add(owner[c]); if (grid.owner2 && grid.owner2[c] >= 0) seen.add(grid.owner2[c]);
         if (cells) cells[c] = 1;
         if (block[c]) (blocks || (blocks = [])).push(s0, s1);
       }
