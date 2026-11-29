@@ -648,7 +648,9 @@ export function createLevels(env) {
   // env: { pane, getScene, getRenderer, gridLocal, gridWorld, setGridXf, camScale, redraw, jumpTo, toast,
   //        download, mapSource, mapKey, getArea, setTool, isActive, safeName, lsGet, lsSet }
   const doc = new LevelsDoc();
-  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visHeat: false, visCheck: false, visLock: null };
+  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1,
+    // what the overlay draws, each on its own
+    lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
   let analysis = new Map();
   let cache = { scene: null, map: new Map() };
   let mapSha1 = null, fileNote = '';
@@ -1703,16 +1705,19 @@ export function createLevels(env) {
       const rooms = roomsOf(uid);
       if (!rooms.list.length) continue;
       g.save(); env.setGridXf(g, gr);
-      const paths = new Map();
-      const add = (id, x, y, w, h) => { const c = roomColor(id); if (!paths.has(c)) paths.set(c, new Path2D()); paths.get(c).rect(x, y, w, h); };
-      const addS = (id, x, y, si) => { const c = roomColor(id); if (!paths.has(c)) paths.set(c, new Path2D()); addSlice(paths.get(c), x, y, si); };
-      for (const [k, id] of rooms.tileRoom) { const [x, y] = unkey(k); add(id, x, y, 1, 1); }
-      for (const [k, ids] of rooms.partRoom) { const [x, y] = unkey(k); ids.forEach((id, i) => { if (id != null) addS(id, x, y, i); }); }
-      g.globalAlpha = 0.33;
-      for (const [c, p] of paths) { g.fillStyle = c; g.fill(p); }
-      g.globalAlpha = 1;
+      const L = ui.lay;
+      if (L.rooms) {
+        const paths = new Map();
+        const add = (id, x, y, w, h) => { const c = roomColor(id); if (!paths.has(c)) paths.set(c, new Path2D()); paths.get(c).rect(x, y, w, h); };
+        const addS = (id, x, y, si) => { const c = roomColor(id); if (!paths.has(c)) paths.set(c, new Path2D()); addSlice(paths.get(c), x, y, si); };
+        for (const [k, id] of rooms.tileRoom) { const [x, y] = unkey(k); add(id, x, y, 1, 1); }
+        for (const [k, ids] of rooms.partRoom) { const [x, y] = unkey(k); ids.forEach((id, i) => { if (id != null) addS(id, x, y, i); }); }
+        g.globalAlpha = 0.33;
+        for (const [c, p] of paths) { g.fillStyle = c; g.fill(p); }
+        g.globalAlpha = 1;
+      }
       // how much each tile turns on
-      if (ui.visHeat) {
+      if (L.heat) {
         const H = heatOf(uid);
         if (H) {
           const buckets = new Map();
@@ -1727,7 +1732,7 @@ export function createLevels(env) {
       }
       // checking: everything the tile under the cursor (or the clicked one) doesn't list is hidden, the area
       // its eye points see is lit
-      const vt = ui.visCheck ? (ui.visLock || (hover && hover.uid === uid ? hover : null)) : null;
+      const vt = L.vis && ui.mode === 'rooms' && ui.visCheck ? (ui.visLock || (hover && hover.uid === uid ? hover : null)) : null;
       if (vt && vt.uid === uid) {
         const list = tileList(uid, vt.x, vt.y);
         const hide = new Path2D();
@@ -1744,7 +1749,7 @@ export function createLevels(env) {
         continue;
       }
       // visibility of the selected room: what it can't see is dimmed
-      const srv = selRoom();
+      const srv = L.vis && ui.mode === 'rooms' ? selRoom() : null;
       const stv = srv && ui.roomSel.uid === uid ? visState(uid) : null;
       const seen = stv && stv.v && !stv.stale ? stv.v.rooms.get(srv.room.id) : null;
       if (seen) {
@@ -1755,7 +1760,7 @@ export function createLevels(env) {
         g.fillStyle = 'rgba(0,0,0,.72)'; g.fill(dim);
       }
       // the selected room: outlined tile by tile
-      const sr = selRoom();
+      const sr = ui.mode === 'rooms' ? selRoom() : null;
       if (sr && ui.roomSel.uid === uid) {
         const id = sr.room.id, p = new Path2D();
         for (const k of sr.room.tiles) {
@@ -1765,14 +1770,14 @@ export function createLevels(env) {
         }
         g.globalAlpha = 0.35; g.fillStyle = '#ffffff'; g.fill(p); g.globalAlpha = 1;
       }
-      const xs = exportSel.get(uid);
+      const xs = L.chosen ? exportSel.get(uid) : null;
       if (xs && xs.size) {
         const p = new Path2D();
         for (const [k, id] of rooms.tileRoom) if (xs.has(id)) { const [x, y] = unkey(k); p.rect(x, y, 1, 1); }
         for (const [k, ids] of rooms.partRoom) { const [x, y] = unkey(k); ids.forEach((id, i) => { if (xs.has(id)) addSlice(p, x, y, i); }); }
         g.fillStyle = 'rgba(120,200,255,.35)'; g.fill(p);
       }
-      for (const r of rooms.list) {
+      if (L.rooms) for (const r of rooms.list) {
         if (r.name) text(g, s, r.name + (r.noHull ? ' (no hull)' : ''), r.lx, r.ly, '#ffffff', 0.34);
         else if (r.noHull) text(g, s, '#' + r.id + ' (no hull)', r.lx, r.ly, 'rgba(255,255,255,.8)', 0.26);
         else if (s >= 14 && r.size >= 2) text(g, s, '#' + r.id, r.lx, r.ly, 'rgba(255,255,255,.7)', 0.22);
@@ -1784,15 +1789,15 @@ export function createLevels(env) {
     const R = env.getRenderer();
     if (!R.grids) return;
     const s = env.camScale();
-    const roomsView = ui.mode === 'rooms' && env.isActive() && ui.show;
-    if (roomsView) drawRooms(g, s);
+    const L = ui.lay;
+    if (ui.show && (L.rooms || L.heat || L.chosen || (L.vis && ui.mode === 'rooms'))) drawRooms(g, s);
     for (const [uid, d] of doc.grids) {
       const gr = R.grids.get(+uid) || R.grids.get(uid);
       if (!gr || !ui.show) continue;
       const an = analysis.get(uid);
       g.save();
       env.setGridXf(g, gr);
-      if (!ui.onlyMarks && !roomsView) {
+      if (L.levels) {
         // the chosen layer's colours; cut parts solid when set by hand, faint and hatched when worked out
         const solid = new Map(), faint = new Map();
         const add = (m, c, x, y, w, h) => { if (!m.has(c)) m.set(c, new Path2D()); m.get(c).rect(x, y, w, h); };
@@ -1833,13 +1838,13 @@ export function createLevels(env) {
         g.globalAlpha = 1;
       }
       // stairs
-      for (const [k, dir] of d.stairs) {
+      if (L.stairs) for (const [k, dir] of d.stairs) {
         const [x, y] = unkey(k);
         const info = an && an.stairInfo.find(i => i.x === x && i.y === y);
         g.fillStyle = 'rgba(20,24,30,.55)'; g.fillRect(x + 0.04, y + 0.04, 0.92, 0.92);
         g.strokeStyle = info && info.airlock ? '#5ad1ff' : '#ffffff'; g.lineWidth = (info && info.airlock ? 3 : 1.5) / s;
         g.strokeRect(x + 0.04, y + 0.04, 0.92, 0.92);
-        if (ui.layer === 'roof' && !ui.onlyMarks) { g.strokeStyle = levelColor(d.roof.get(k) || 0); g.lineWidth = 3 / s; g.setLineDash(d.roof.has(k) ? [] : [4 / s, 3 / s]); g.strokeRect(x + 0.12, y + 0.12, 0.76, 0.76); g.setLineDash([]); }
+        if (ui.layer === 'roof' && L.levels) { g.strokeStyle = levelColor(d.roof.get(k) || 0); g.lineWidth = 3 / s; g.setLineDash(d.roof.has(k) ? [] : [4 / s, 3 / s]); g.strokeRect(x + 0.12, y + 0.12, 0.76, 0.76); g.setLineDash([]); }
         g.save(); g.translate(x + 0.5, y + 0.5);
         g.rotate({ N: 0, E: -Math.PI / 2, S: Math.PI, W: Math.PI / 2 }[dir]);
         g.beginPath(); g.moveTo(0, 0.36); g.lineTo(0.22, 0.12); g.lineTo(0.08, 0.12); g.lineTo(0.08, -0.34); g.lineTo(-0.08, -0.34); g.lineTo(-0.08, 0.12); g.lineTo(-0.22, 0.12); g.closePath();
@@ -1859,7 +1864,7 @@ export function createLevels(env) {
       if (an) {
         g.strokeStyle = '#ff2bd6'; g.lineWidth = Math.max(2.5, s * 0.07) / s; g.lineCap = 'round';
         // main cuts solid (they split rooms), subcuts dashed (height steps inside a room)
-        for (const sub of [false, true]) {
+        if (L.cuts) for (const sub of [false, true]) {
           g.setLineDash(sub ? [Math.max(4, s * 0.12) / s, Math.max(3, s * 0.08) / s] : []);
           g.beginPath();
           for (const [x0, y0, x1, y1, isSub] of an.cutLines) if (!!isSub === sub) { g.moveTo(x0, y0); g.lineTo(x1, y1); }
@@ -1867,10 +1872,10 @@ export function createLevels(env) {
         }
         g.setLineDash([]);
         // dots waiting to be joined
-        for (const lk of d.dots) { const [X, Y] = lk.split(',').map(Number); g.beginPath(); g.arc(X / 2, Y / 2, Math.max(4, s * 0.09) / s, 0, Math.PI * 2); g.fillStyle = '#ff2bd6'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1 / s; g.stroke(); }
+        if (L.cuts) for (const lk of d.dots) { const [X, Y] = lk.split(',').map(Number); g.beginPath(); g.arc(X / 2, Y / 2, Math.max(4, s * 0.09) / s, 0, Math.PI * 2); g.fillStyle = '#ff2bd6'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1 / s; g.stroke(); }
         g.strokeStyle = '#ff2bd6'; g.lineWidth = Math.max(2.5, s * 0.07) / s;
         // stubs: floor = cyan bar on the lower floor's side, roof = orange outline on the higher roof's side
-        for (const st of an.stubs) {
+        if (L.stubs) for (const st of an.stubs) {
           const off = st.kind === 'floor' ? 0.1 : 0.2, len = st.len || 0.5, th = 0.08;
           if (st.ax === 'd') {
             // along a diagonal arm: a turned bar, on the side the normal points to
@@ -1892,12 +1897,12 @@ export function createLevels(env) {
         g.strokeStyle = '#ff3b3b'; g.lineWidth = Math.max(2, s * 0.05) / s;
         g.setLineDash([4 / s, 3 / s]);
         g.beginPath();
-        for (const e of an.errEdges) {
+        if (L.problems) for (const e of an.errEdges) {
           const p = e.split(','), x = +p[0], y = +p[1];
           if (p[2] === 'E') { g.moveTo(x + 1, y); g.lineTo(x + 1, y + 1); } else { g.moveTo(x, y + 1); g.lineTo(x + 1, y + 1); }
         }
         g.stroke(); g.setLineDash([]);
-        for (const w of an.warnings) if (w.kind === 'check') {
+        if (L.problems) for (const w of an.warnings) if (w.kind === 'check') {
           g.beginPath(); g.arc(w.x, w.y, Math.max(4, s * 0.12) / s, 0, Math.PI * 2);
           g.strokeStyle = '#ffa53b'; g.lineWidth = 2 / s; g.stroke();
         }
@@ -2169,7 +2174,7 @@ export function createLevels(env) {
       <p class="hint">“Bake all” and “Bake the chosen rooms only” also look from every tile up to that many tiles around the station (Outside, ship parking and so on), so every tile gets a list. With “chosen only”, the other rooms count as space. Tiles nobody can stand on (walls) take what the tiles around them see. Seeing space adds <b>Space</b> to a tile’s list.</p>
       <div class="row gap wrap"><button class="btn small" id="lvVisUnity" ${baked && !stale ? '' : 'disabled'}>Export visibility.json (Unity)</button>
         <label class="hint">units <select id="lvVisScale"><option value="1" ${ui.unityScale === 1 ? 'selected' : ''}>Blender (tile = 2)</option><option value="0.75" ${ui.unityScale === 0.75 ? 'selected' : ''}>×0.75, metres (tile = 1.5)</option></select></label></div>
-      <label class="row tglbtn"><input type="checkbox" id="lvVisHeat" ${ui.visHeat ? 'checked' : ''}> Show how much each tile turns on (tiles of every room in its list)</label>
+      <label class="row tglbtn"><input type="checkbox" id="lvVisHeat" ${ui.lay.heat ? 'checked' : ''}> Show how much each tile turns on (tiles of every room in its list; also under Layers)</label>
       ${selInfo}
       <label class="row tglbtn"><input type="checkbox" id="lvVisCheck" ${ui.visCheck ? 'checked' : ''}> Check what each tile sees</label>
       ${ui.visCheck ? `<p class="hint">Point at a tile (click to hold it): rooms not in its list are hidden, and the view from the cursor (or the held tile’s centre) is lit yellow, following the mouse.</p><div id="lvVisList"></div>` : ''}`;
@@ -2191,6 +2196,24 @@ export function createLevels(env) {
       ${visHtml(sr)}
       ${named.length ? `<div class="lvrooms">${named.map(({ uid, r }) => `<button class="lvroom" data-g="${esc(uid)}" data-r="${r.id}"><i style="background:${roomColor(r.id)}"></i>${esc(r.name)} <small>#${r.id}, ${r.size}</small></button>`).join('')}</div>` : ''}`;
   }
+  // layers that go with the Rooms tool: rooms on and heights off while it's open, unless set by hand
+  let layAuto = true;
+  function layFor(from, to) {
+    if (!layAuto || from === to) return;
+    if (to === 'rooms') { ui.lay.rooms = true; ui.lay.levels = false; }
+    else if (from === 'rooms') { ui.lay.rooms = false; ui.lay.levels = true; }
+  }
+  const LAYER_TIPS = {
+    levels: 'Floor or roof colours of the chosen layer, cut parts included',
+    rooms: 'Each room in its own colour, with its name',
+    cuts: 'Main cuts (solid) and subcuts (dashed), and dots of the dot tool',
+    stubs: 'Floor stubs (cyan) and roof stubs (orange) with their heights',
+    stairs: 'Stairs, their direction, kind and set bottom step',
+    problems: 'Red dashed edges where an error is, orange rings for things to check',
+    heat: 'How much each tile turns on: the tiles of every room in its baked list',
+    vis: 'In the Rooms tool: what the selected room sees, and the tile check view',
+    chosen: 'Rooms chosen for export (blue)',
+  };
   function renderPane() {
     const p = env.pane;
     if (!p) return;
@@ -2211,8 +2234,9 @@ export function createLevels(env) {
       ${fileNote ? `<p class="lvnote">${esc(fileNote)}</p>` : ''}
       <div class="row gap wrap">
         <label class="tglbtn"><input type="checkbox" id="lvShow" ${ui.show ? 'checked' : ''}> Show overlay</label>
-        <label class="tglbtn"><input type="checkbox" id="lvOnly" ${ui.onlyMarks ? 'checked' : ''}> Only cuts and stairs</label>
       </div>
+      <div class="lvlayers">${[['levels', 'Heights'], ['rooms', 'Rooms'], ['cuts', 'Cuts'], ['stubs', 'Stubs'], ['stairs', 'Stairs'], ['problems', 'Errors and checks'], ['heat', 'Visibility amount'], ['vis', 'What’s seen'], ['chosen', 'Chosen rooms']]
+        .map(([k, t]) => `<label class="tglbtn" title="${esc(LAYER_TIPS[k])}"><input type="checkbox" class="lvlay" data-l="${k}" ${ui.lay[k] ? 'checked' : ''} ${ui.show ? '' : 'disabled'}> ${t}</label>`).join('')}</div>
       <h4>Layer</h4>
       <div class="row gap">${opt('layer', 'floor', 'Floor', ui.layer)}${opt('layer', 'roof', 'Roof (from the tile’s floor)', ui.layer)}</div>
       ${ui.layer === 'roof' ? `<label class="row tglbtn" title="Normally ceilings only go on floors: walls, windows and doors are skipped (thin windows and windoors always take a roof). Turn on to set them anyway, for a special effect in one area."><input type="checkbox" id="lvRoofWalls" ${ui.roofWalls ? 'checked' : ''}> Also on walls, windows and doors (override)</label>` : ''}
@@ -2280,14 +2304,14 @@ export function createLevels(env) {
         <button class="btn small" id="lvClear">Clear all</button>
         <input type="file" id="lvFile" accept=".json,application/json" hidden>
       </div>`;
-    p.querySelector('#lvShow').onchange = (e) => { ui.show = e.target.checked; env.redraw(); };
-    p.querySelector('#lvOnly').onchange = (e) => { ui.onlyMarks = e.target.checked; env.redraw(); };
-    p.querySelectorAll('.lvmode').forEach(b => b.onclick = () => { ui.mode = b.dataset.m;  env.setTool('levels'); renderPane(); });
+    p.querySelector('#lvShow').onchange = (e) => { ui.show = e.target.checked; renderPane(); env.redraw(); };
+    p.querySelectorAll('.lvlay').forEach(b => b.onchange = () => { ui.lay[b.dataset.l] = b.checked; layAuto = false; renderPane(); env.redraw(); });
+    p.querySelectorAll('.lvmode').forEach(b => b.onclick = () => { const was = ui.mode; ui.mode = b.dataset.m; layFor(was, ui.mode);  env.setTool('levels'); renderPane(); });
     p.querySelectorAll('.lvopt').forEach(b => b.onclick = () => {
       if (b.dataset.o === 'layer' && b.dataset.v !== ui.layer) { ui.levelMem[ui.layer] = ui.level; ui.level = ui.levelMem[b.dataset.v]; }
       ui[b.dataset.o] = b.dataset.v; renderPane(); env.redraw();
     });
-    p.querySelectorAll('.lvshape').forEach(b => b.onclick = () => { ui.shape = b.dataset.s; ui.mode = 'cut'; env.setTool('levels'); renderPane(); });
+    p.querySelectorAll('.lvshape').forEach(b => b.onclick = () => { ui.shape = b.dataset.s; layFor(ui.mode, 'cut'); ui.mode = 'cut'; env.setTool('levels'); renderPane(); });
     const join = p.querySelector('#lvJoin'); if (join) join.onchange = (e) => { ui.autoJoin = e.target.checked; };
     p.querySelectorAll('.lvlv').forEach(b => b.onclick = () => { if (b.dataset.v === 'clear') ui.clearLv = true; else { ui.clearLv = false; ui.level = +b.dataset.v; } if (ui.mode !== 'paint' && ui.mode !== 'fill' && ui.mode !== 'rooms') ui.mode = 'paint'; env.setTool('levels'); renderPane(); });
     p.querySelectorAll('.lvbrush').forEach(b => b.onclick = () => { ui.brush = +b.dataset.b; renderPane(); });
@@ -2331,7 +2355,7 @@ export function createLevels(env) {
     const vo = p.querySelector('#lvVisOuterN'); if (vo) vo.onchange = (e) => { ui.visOuterN = +e.target.value; };
     const vs = p.querySelector('#lvVisScale'); if (vs) vs.onchange = (e) => { ui.unityScale = +e.target.value; };
     const vu = p.querySelector('#lvVisUnity'); if (vu) vu.onclick = exportUnityVis;
-    const vh = p.querySelector('#lvVisHeat'); if (vh) vh.onchange = (e) => { ui.visHeat = e.target.checked; env.redraw(); };
+    const vh = p.querySelector('#lvVisHeat'); if (vh) vh.onchange = (e) => { ui.lay.heat = e.target.checked; renderPane(); env.redraw(); };
     const va = p.querySelector('#lvVisAll'); if (va) va.onclick = () => { for (const u of gridUids()) { const R = roomsOf(u); if (R.list.length) { bakeRooms(u, R.list.map(r => r.id), null, true); break; } } };
     const vc = p.querySelector('#lvVisCancel'); if (vc) vc.onclick = cancelBake;
     p.querySelectorAll('.lvroom').forEach(b => b.onclick = () => {
