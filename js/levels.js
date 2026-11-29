@@ -648,7 +648,7 @@ export function createLevels(env) {
   // env: { pane, getScene, getRenderer, gridLocal, gridWorld, setGridXf, camScale, redraw, jumpTo, toast,
   //        download, mapSource, mapKey, getArea, setTool, isActive, safeName, lsGet, lsSet }
   const doc = new LevelsDoc();
-  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, tileView: 'on', spaceBlack: false,
+  const ui = { mode: 'paint', layer: 'floor', level: 1, edgeLen: 'full', tier: 'main', shape: 'ns', autoJoin: false, stairDir: 'auto', brush: 1, show: true, onlyMarks: false, autoKind: 'edge', roomSel: null, levelMem: { floor: 1, roof: 0 }, roomTool: 'select', clearLv: false, roofWalls: false, visMargin: 20, visOuterN: 3, unityScale: 1, visRefined: false, visWallFill: false, visInset: 0.02, visGrow: false, tileView: 'on', spaceBlack: false,
     // what the overlay draws, each on its own
     lay: { levels: true, rooms: false, cuts: true, stubs: true, stairs: true, problems: true, heat: false, vis: true, chosen: true }, visCheck: false, visLock: null };
   let analysis = new Map();
@@ -1344,6 +1344,7 @@ export function createLevels(env) {
     let v = vis.get(uid);
     if (!v || v.sig !== sig) { v = { sig, rooms: new Map(), tiles: new Map() }; vis.set(uid, v); }
     if (!v.stats) v.stats = new Map();
+    if (v.raw) { v.tiles = cloneMap(v.raw); v.rooms = cloneMap(v.roomsRaw); }
     if (only) {
       // nothing about the rooms that aren't chosen: their lists and their tiles' lists go
       for (const id of [...v.rooms.keys()]) if (!only.has(id)) v.rooms.delete(id);
@@ -1374,14 +1375,18 @@ export function createLevels(env) {
     const fresh = new Set(jobs.map(j => j.room));
     bake.fresh = fresh;
     for (const id of fresh) v.rooms.set(id, new Set());
-    for (const j of jobs) for (const [x, y] of j.tiles) { const k = key(x, y); if (!R.partRoom.has(k)) { v.tiles.delete(k); v.stats.delete(k); } }
+    for (const j of jobs) for (const [x, y] of j.tiles) { const k = key(x, y); if (!R.partRoom.has(k) || j.room === 0) { v.tiles.delete(k); v.stats.delete(k); } }
     // every tile of a room being baked starts afresh, walls too (they had lists from older bakes)
-    for (const id of fresh) { const r = R.byId.get(id); if (r) for (const k of r.tiles) if (!R.partRoom.has(k)) { v.tiles.delete(k); v.stats.delete(k); } }
+    for (const id of fresh) { const r = R.byId.get(id); if (r) for (const k of r.tiles) {
+      if (R.partRoom.has(k) && !R.partRoom.get(k).every(o => o == null || fresh.has(o) || (only && !only.has(o)))) continue;
+      v.tiles.delete(k); v.stats.delete(k);
+    } }
     v.only = only ? [...only] : null; v.margin = margin;
     let finished = 0, lastPaint = 0;
     const finish = () => {
       workers.forEach(w => w.terminate());
       fillMissing(uid, v, only);
+      keepRaw(v); applyGrow(uid, v);
       const ms = performance.now() - t0, n = bake.rooms;
       bake = null;
       saveVis();
@@ -1445,33 +1450,43 @@ export function createLevels(env) {
   }
   // every tile also gets what the 8 tiles around it see (where those have lists), and each room's list
   // takes in its tiles' lists; done once per click, from the lists as they were
-  function growVis() {
-    let added = 0, grids = 0;
-    for (const uid of vis.keys()) {
-      const st = visState(uid);
-      if (!st.v || st.stale) continue;
-      const v = st.v, before = new Map([...v.tiles].map(([k, set]) => [k, new Set(set)])), walls = sightBlockTiles(uid);
-      for (const k of walls) before.delete(k);        // walls give nothing
-      for (const [k, set] of v.tiles) {
-        if (walls.has(k)) continue;                    // and take nothing: they keep only their own rooms
-        const [x, y] = unkey(k);
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          if (!dx && !dy) continue;
-          const nb = before.get(key(x + dx, y + dy));
-          if (nb) for (const id of nb) if (!set.has(id)) { set.add(id); added++; }
-        }
+  // The baked lists are kept as they came out of the bake (raw). What's shown, saved and exported is the
+  // raw lists, or, with "Add what the 8 neighbours see" ticked, the raw lists plus those of the 8 tiles
+  // around each tile (walls give and take nothing). Unticking goes back to the raw lists exactly.
+  const cloneMap = (m) => new Map([...m].map(([k, set]) => [k, new Set(set)]));
+  function keepRaw(v) { v.raw = cloneMap(v.tiles); v.roomsRaw = cloneMap(v.rooms); }
+  function applyGrow(uid, v) {
+    if (!v.raw) keepRaw(v);
+    v.tiles = cloneMap(v.raw); v.rooms = cloneMap(v.roomsRaw);
+    v.grown = !!ui.visGrow;
+    if (!ui.visGrow) return 0;
+    let added = 0;
+    const walls = sightBlockTiles(uid);
+    for (const [k, set] of v.tiles) {
+      if (walls.has(k)) continue;
+      const [x, y] = unkey(k);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nk = key(x + dx, y + dy);
+        if (walls.has(nk)) continue;
+        const nb = v.raw.get(nk);
+        if (nb) for (const id of nb) if (!set.has(id)) { set.add(id); added++; }
       }
-      const R = roomsOf(uid);
-      for (const [id, rs] of v.rooms) {
-        const room = R.byId.get(id);
-        if (!room) continue;
-        for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id && o >= 0) rs.add(o); }
-      }
-      grids++;
     }
-    if (!grids) { env.toast('Bake visibility first (the lists must be current)', true); return; }
+    const R = roomsOf(uid);
+    for (const [id, rs] of v.rooms) {
+      const room = R.byId.get(id);
+      if (room) for (const k of room.tiles) { const ts = v.tiles.get(k); if (ts) for (const o of ts) if (o !== id && o >= 0) rs.add(o); }
+    }
+    return added;
+  }
+  function setGrow(on) {
+    ui.visGrow = on;
+    let added = 0;
+    for (const [uid, v] of vis) added += applyGrow(uid, v);
+    heatOf.c = null; liveCache = null;
     saveVis(); renderPane(); env.redraw();
-    env.toast(added ? `Added ${added} room${added === 1 ? '' : 's'} to tile lists from the 8 tiles around them` : 'Nothing to add: every tile already lists what its neighbours see');
+    env.toast(on ? `Added ${added} room${added === 1 ? '' : 's'} to tile lists from the 8 tiles around them (untick to undo)` : 'Back to the baked lists: each tile only lists what its own eye points see');
   }
   // ---- visibility.json for Unity: room names, the room under every half tile, and each tile's list
   function rle(values) {
@@ -1560,14 +1575,19 @@ export function createLevels(env) {
     try {
       if (!env.mapSource()) return;
       const o = {};
-      for (const [uid, v] of vis) o[uid] = { sig: v.sig, rooms: [...v.rooms].map(([id, s]) => [id, [...s]]), tiles: [...v.tiles].map(([k, s]) => [k, [...s]]), stats: v.stats ? [...v.stats] : [], only: v.only || null, margin: v.margin || 0 };
+      for (const [uid, v] of vis) o[uid] = { sig: v.sig, rooms: [...v.rooms].map(([id, s]) => [id, [...s]]), tiles: [...v.tiles].map(([k, s]) => [k, [...s]]), stats: v.stats ? [...v.stats] : [], only: v.only || null, margin: v.margin || 0,
+        grown: !!v.grown, raw: v.raw ? [...v.raw].map(([k, s]) => [k, [...s]]) : null, roomsRaw: v.roomsRaw ? [...v.roomsRaw].map(([id, s]) => [id, [...s]]) : null };
       env.lsSet('levelsvis.' + env.mapKey(), o);
     } catch (e) { /* too big for local storage: kept in memory, saved with the file */ }
   }
   function loadVisLocal() {
     vis.clear();
     const o = env.lsGet('levelsvis.' + env.mapKey());
-    if (o) for (const uid of Object.keys(o)) vis.set(uid, { sig: o[uid].sig, rooms: new Map(o[uid].rooms.map(([id, a]) => [id, new Set(a)])), tiles: new Map(o[uid].tiles.map(([k, a]) => [k, new Set(a)])), stats: new Map(o[uid].stats || []), only: o[uid].only || null, margin: o[uid].margin || 0 });
+    if (o) for (const uid of Object.keys(o)) vis.set(uid, { sig: o[uid].sig, rooms: new Map(o[uid].rooms.map(([id, a]) => [id, new Set(a)])), tiles: new Map(o[uid].tiles.map(([k, a]) => [k, new Set(a)])), stats: new Map(o[uid].stats || []), only: o[uid].only || null, margin: o[uid].margin || 0,
+      grown: !!o[uid].grown, raw: o[uid].raw ? new Map(o[uid].raw.map(([k, a]) => [k, new Set(a)])) : null, roomsRaw: o[uid].roomsRaw ? new Map(o[uid].roomsRaw.map(([id, a]) => [id, new Set(a)])) : null });
+    // back to the lists as baked, with the option as it was
+    ui.visGrow = [...vis.values()].some(v => v.grown && v.raw);
+    for (const [uid, v] of vis) if (v.raw) applyGrow(uid, v);
   }
   // the lists as written: both directions, sorted, "outside" for 0 and last
   const visName = (id) => id === 0 ? 'outside' : id === -2 ? 'space' : String(id);
@@ -2187,7 +2207,9 @@ export function createLevels(env) {
     renderPane();
   }
   function sceneReady() {
-    cache = { scene: null, map: new Map() }; roomCache.clear(); reanalyse(); renderPane(); env.redraw();
+    cache = { scene: null, map: new Map() }; roomCache.clear(); reanalyse();
+    for (const [uid, v] of vis) if (v.raw && ui.visGrow) applyGrow(uid, v);     // walls are known now
+    renderPane(); env.redraw();
     if (env.mapSource() && !doc.empty && !env.lsGet('levelsWallRoofReset1.' + env.mapKey())) { env.lsSet('levelsWallRoofReset1.' + env.mapKey(), 1); stripWallRoofs(); }
   }
 
@@ -2226,11 +2248,12 @@ export function createLevels(env) {
         <button class="btn small" id="lvVisOne" ${sr ? '' : 'disabled'}>Bake ${sr ? 'room #' + sr.room.id : 'the selected room'}</button>
         <button class="btn small" id="lvVisAll" ${total ? '' : 'disabled'}>Bake all ${total} rooms</button>
         <button class="btn small" id="lvVisChosen" ${chosen ? '' : 'disabled'} title="Bakes only the rooms chosen for export (blue), and their lists name only those rooms (and Outside); rooms that aren't chosen aren't mentioned">Bake the ${chosen || ''} chosen room${chosen === 1 ? '' : 's'} only</button>
-        <button class="btn small" id="lvVisGrow" ${baked && !stale ? '' : 'disabled'} title="Every tile also gets the rooms the 8 tiles around it see (where those have lists); room lists take them in too. Each click grows the lists by one more tile.">Add what the 8 neighbours see</button></div>`}
+</div>`}
       <div class="row gap wrap"><label class="hint">Around the station <input type="number" id="lvVisMargin" min="0" max="200" value="${ui.visMargin}" style="width:4em"> tiles,</label>
         <label class="hint">eye points there <select id="lvVisOuterN">${[1, 3, 5, 9].map(n => `<option value="${n}" ${ui.visOuterN === n ? 'selected' : ''}>${n}×${n}</option>`).join('')}</select></label></div>
       <div class="row gap wrap"><label class="hint" title="How far from the tile's edges the 9×9 eye points stay. 0.02 = almost to the corners, so a tile sees nearly everything its neighbours see right at the shared edge (that's the overlap). Bigger values keep them nearer the centre: less overlap, more risk of pop-in.">Eye points from the tile edge <input type="number" id="lvVisInset" min="0.01" max="0.45" step="0.01" value="${ui.visInset}" style="width:4.5em"> tiles</label></div>
       <label class="row tglbtn" title="Besides the 9×9 eye points inside each tile, a strip of 9 more just outside every side that isn't a wall, so neighbouring tiles' views overlap a little (against pop-in)"><input type="checkbox" id="lvVisRefined" ${ui.visRefined ? 'checked' : ''}> Refined bake (strips of 9 eye points along every open side)</label>
+      <label class="row tglbtn" title="After the bake: every tile also lists what the 8 tiles around it see (walls give and take nothing), and room lists take that in. Untick to go back to the baked lists exactly."><input type="checkbox" id="lvVisGrowChk" ${ui.visGrow ? 'checked' : ''} ${baked && !stale ? '' : 'disabled'}> Add what the 8 neighbours see (after the bake, reversible)</label>
       <label class="row tglbtn" title="Off: walls (where nobody stands) only list the rooms they're in. On: they also take what the 8 tiles around them see"><input type="checkbox" id="lvVisWallFill" ${ui.visWallFill ? 'checked' : ''}> Walls take what the 8 tiles around them see</label>
       <p class="hint">“Bake all” and “Bake the chosen rooms only” also look from every tile up to that many tiles around the station (Outside, ship parking and so on), so every tile gets a list. With “chosen only”, the other rooms count as space. Walls list only the rooms they’re in (unless the option above is on). Seeing space adds <b>Space</b> to a tile’s list.</p>
       <div class="row gap wrap"><button class="btn small" id="lvVisUnity" ${baked && !stale ? '' : 'disabled'}>Export visibility.json (Unity)</button>
@@ -2415,7 +2438,7 @@ export function createLevels(env) {
     if (ui.visCheck) renderVisList();
     const v1 = p.querySelector('#lvVisOne'); if (v1) v1.onclick = () => { const sr = selRoom(); if (sr) bakeRooms(ui.roomSel.uid, [sr.room.id]); };
     const vch = p.querySelector('#lvVisChosen'); if (vch) vch.onclick = () => { const [u, set] = [...exportSel][0] || []; if (set && set.size) bakeRooms(u, [...set], new Set(set), true); };
-    const vg = p.querySelector('#lvVisGrow'); if (vg) vg.onclick = growVis;
+    const vg = p.querySelector('#lvVisGrowChk'); if (vg) vg.onchange = (e) => setGrow(e.target.checked);
     const vm = p.querySelector('#lvVisMargin'); if (vm) vm.onchange = (e) => { ui.visMargin = Math.max(0, Math.min(200, +e.target.value | 0)); };
     const vo = p.querySelector('#lvVisOuterN'); if (vo) vo.onchange = (e) => { ui.visOuterN = +e.target.value; };
     const vs = p.querySelector('#lvVisScale'); if (vs) vs.onchange = (e) => { ui.unityScale = +e.target.value; };
