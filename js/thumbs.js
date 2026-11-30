@@ -113,7 +113,7 @@ export async function render(text, opts = {}) {
   let src = cv;
   const target = small / Math.max(W, H);
   let w = W, h = H;
-  while (w * target < w / 2 && w > 2) {
+  while (w / 2 >= W * target && w > 2) {                  // stop once the next halving would go below the target size
     const half = document.createElement('canvas');
     half.width = Math.max(1, Math.round(w / 2)); half.height = Math.max(1, Math.round(h / 2));
     const hg = half.getContext('2d');
