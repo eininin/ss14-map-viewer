@@ -1,11 +1,11 @@
 meta:
   format: 7
   category: Map
-  engineVersion: 277.2.1
+  engineVersion: 277.2.6
   forkId: ""
   forkVersion: ""
-  time: 10/24/2026 21:03:11
-  entityCount: 13762
+  time: 12/13/2026 23:39:19
+  entityCount: 13770
 maps:
 - 1
 grids:
@@ -41798,6 +41798,13 @@ entities:
     - type: Transform
       pos: -26.369324,25.586264
       parent: 2
+- proto: DrinkGlassWhite
+  entities:
+  - uid: 13770
+    components:
+    - type: Transform
+      pos: -7.76356,-8.797972
+      parent: 2
 - proto: DrinkHotCoffee
   entities:
   - uid: 6461
@@ -44478,13 +44485,15 @@ entities:
     - type: Transform
       pos: -2.5,10.5
       parent: 2
-- proto: FloraTreeConifer
+- proto: FloraTreeChristmas02
   entities:
   - uid: 6812
     components:
     - type: Transform
-      pos: -7.5170317,-7.8565354
+      pos: -7.7978616,-7.8728633
       parent: 2
+- proto: FloraTreeConifer
+  entities:
   - uid: 6813
     components:
     - type: Transform
@@ -44519,6 +44528,13 @@ entities:
       rot: 1.5707963267948966 rad
       pos: 7.5719414,-4.21721
       parent: 2
+- proto: FoodBakedCookie
+  entities:
+  - uid: 13768
+    components:
+    - type: Transform
+      pos: -8.115411,-9.200749
+      parent: 2
 - proto: FoodBoxDonut
   entities:
   - uid: 6819
@@ -44532,6 +44548,18 @@ entities:
     components:
     - type: Transform
       pos: 23.478655,-21.341337
+      parent: 2
+- proto: FoodCakeChristmas
+  entities:
+  - uid: 13766
+    components:
+    - type: Transform
+      pos: -5.5,-8.5
+      parent: 2
+  - uid: 13767
+    components:
+    - type: Transform
+      pos: -5.5,-9.5
       parent: 2
 - proto: FoodCartCold
   entities:
@@ -44547,6 +44575,13 @@ entities:
     components:
     - type: Transform
       pos: -25.492163,26.199932
+      parent: 2
+- proto: FoodPlateSmall
+  entities:
+  - uid: 13769
+    components:
+    - type: Transform
+      pos: -8.087633,-9.098898
       parent: 2
 - proto: FoodPlateSmallPlastic
   entities:
@@ -83397,6 +83432,21 @@ entities:
     - type: Transform
       rot: 3.141592653589793 rad
       pos: 37.516495,-3.4454954
+      parent: 2
+  - uid: 13763
+    components:
+    - type: Transform
+      pos: -8.006587,-9.13362
+      parent: 2
+  - uid: 13764
+    components:
+    - type: Transform
+      pos: -5.5,-8.5
+      parent: 2
+  - uid: 13765
+    components:
+    - type: Transform
+      pos: -5.5,-9.5
       parent: 2
 - proto: TableGlass
   entities:
